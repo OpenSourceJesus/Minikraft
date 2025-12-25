@@ -1,0 +1,117 @@
+# Linux Kernel Build Artifacts
+linux/
+*.ko
+*.o
+*.mod
+*.mod.c
+*.mod.o
+*.symvers
+*.order
+.*.cmd
+.tmp_versions/
+Module.symvers
+modules.order
+.vmlinux.cmd
+vmlinux
+vmlinux.o
+
+# Kernel Configuration
+.config
+.config.old
+*.config.old
+
+# Buildroot
+buildroot-*/
+output/
+dl/
+host/
+
+# QEMU Disk Images
+*.qcow2
+*.img
+*.raw
+disk.qcow2
+disk.img
+
+# Initramfs
+*.cpio
+*.cpio.gz
+initramfs.cpio.gz
+
+# BusyBox Build
+busybox-*/
+_install/
+
+# Compiled Binaries
+*.bin
+*.elf
+*.so
+*.a
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+.venv
+
+# IDE and Editor Files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.sublime-project
+*.sublime-workspace
+
+# Temporary Files
+*.tmp
+*.bak
+*.backup
+*~
+.#*
+
+# Logs
+*.log
+dmesg.log
+
+# Archive Files (keep source archives if needed, but ignore extracted)
+# Uncomment if you want to ignore archives too:
+# *.tar
+# *.tar.gz
+# *.tar.bz2
+# *.tar.xz
+# *.zip
+
+# Build Scripts Output
+*.working
+Makefile.backup
+
+# Kernel Module Build Directories
+*.mod.cmd
+*.o.cmd
+.*.d
+.*.d.tmp
+
+# QEMU Related
+qemu-*/
+*.qcow2.*
+snapshots/
+
+# Test Files
+test_*
+*.test
+
+# Documentation Build
+docs/_build/
+*.pdf
+
+# System Files
+Thumbs.db
+.DS_Store
+
