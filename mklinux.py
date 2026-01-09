@@ -1,0 +1,2609 @@
+#!/usr/bin/python3
+"""
+mklinux.py - Build and run Linux kernels and Unikraft applications with QEMU
+
+Unikraft Usage:
+  # Setup a new Unikraft application (requires kraft tool)
+  python3 mklinux.py --setup-unikraft [--app APP_NAME] [--app-path PATH]
+  
+  # Build Unikraft application
+  python3 mklinux.py --build-unikraft [--app APP_NAME] [--app-path PATH]
+  
+  # Run Unikraft in QEMU (builds automatically if needed)
+  python3 mklinux.py --unikraft [--app APP_NAME] [--app-path PATH] [--memory SIZE] [--nographic] [--no-kvm] [--no-network]
+  
+  # Examples:
+  python3 mklinux.py --unikraft --app helloworld
+  python3 mklinux.py --unikraft --app-path ./my-unikraft-app --memory 1G --nographic
+  
+  # Install kraft tool first:
+  pip3 install kraftkit
+  # Or: go install github.com/unikraft/kraftkit/cmd/kraft@latest
+
+Linux Kernel Usage:
+  # Build and run Linux kernel (existing functionality)
+  python3 mklinux.py --run [--kvm]
+"""
+
+## https://unix.stackexchange.com/questions/684135/why-do-i-have-to-statically-link-a-c-program-if-i-want-to-use-it-as-the-init-pro
+## https://github.com/indygreg/python-build-standalone.git
+## https://www.reddit.com/r/C_Programming/comments/130rofz/is_it_possible_to_create_a_static_binary_that/
+## https://github.com/pfalcon/foreign-dlopen
+## https://github.com/marler8997/reloader
+## https://stackoverflow.com/questions/24583614/want-to-build-bare-linux-system-that-has-only-a-kernel-and-one-binary
+## https://www.reddit.com/r/C_Programming/comments/130rofz/is_it_possible_to_create_a_static_binary_that/
+
+import os, sys, subprocess
+import shutil
+import signal
+import socket
+
+
+## https://github.com/unikernelLinux/ukl.git
+# if not os.path.isdir('ukl'):
+# 	cmd = 'git clone --depth 1 https://github.com/unikernelLinux/ukl.git'
+# 	print(cmd)
+# 	os.system(cmd)
+# 	os.system('cd ukl && git submodule update --init --depth 1')
+# 	os.system('cd ukl && autoconf -i')
+# 	os.system('cd ukl && ./configure --with-program=hello')
+# 	os.system('make')
+# 	sys.exit()
+
+
+# PBS = 'python-build-standalone'
+
+# if not os.path.isdir(PBS):
+# 	cmd = 'git clone --depth 1 https://github.com/indygreg/python-build-standalone.git'.split()
+# 	print(cmd)
+# 	subprocess.check_call(cmd)
+# 	sys.exit()
+
+## https://stackoverflow.com/questions/46984168/static-linking-python-library-to-c-c-with-numpy
+## https://wiki.python.org/moin/BuildStatically
+
+## https://github.com/bendmorris/static-python
+## https://github.com/python-cmake-buildsystem/python-cmake-buildsystem
+## https://stackoverflow.com/questions/1150373/compile-the-python-interpreter-statically
+## ./configure LDFLAGS="-static -static-libgcc" CPPFLAGS="-static"
+
+## https://docs.python.org/3/using/configure.html
+
+build_cpython = False
+if not os.path.isdir('cpython'):
+	cmd = 'git clone --depth 1 https://github.com/python/cpython.git'.split()
+	print(cmd)
+	subprocess.check_call(cmd)
+	build_cpython = True
+
+if '--static' in sys.argv:
+	libpython = './cpython/libpython3.15.a'
+else:
+	libpython = './cpython/libpython3.15.so'
+
+if '--build-cpython' in sys.argv or build_cpython or not os.path.isfile(libpython):
+	## PY_COERCE_C_LOCALE
+	#os.environ['LDFLAGS'] = '-static'   ## this makes a static python, but will cause some modules to fail
+	#os.system('cd cpython && ./configure --disable-shared --with-static-libpython --without-c-locale-coercion --disable-test-modules --with-ensurepip=no')
+	#os.environ['LINKFORSHARED']=''
+
+	if '--static' in sys.argv:
+		os.system('cd cpython && ./configure --with-static-libpython --without-c-locale-coercion --disable-test-modules --with-ensurepip=no')
+	else:
+		os.system('cd cpython && ./configure --enable-shared --without-static-libpython --without-c-locale-coercion --disable-test-modules --with-ensurepip=no')
+
+	os.system('cd cpython && make')
+	os.system('ldd ./cpython/python')
+	os.system('cd cpython && sudo make install')
+	os.system('rm /usr/local/bin/python3 /usr/local/bin/python3.15')
+
+	#gcc  -fno-strict-overflow -Wsign-compare -DNDEBUG -g -O3 -Wall    -std=c11 -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wstrict-prototypes -Werror=implicit-function-declaration -fvisio
+	#gcc -shared -static -static    Modules/arraymodule.o   -o Modules/array.cpython-313-x86_64-linux-gnu.so
+	#/usr/bin/ld: /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginT.o: relocation R_X86_64_32 against hidden symbol `__TMC_END__' can not be used when making a shared object
+	#/usr/bin/ld: failed to set dynamic section sizes: bad value
+	#collect2: error: ld returned 1 exit status
+	#make: *** [Makefile:3249: Modules/array.cpython-313-x86_64-linux-gnu.so] Error 1
+
+	## still produces a valid python exe that is fully static
+
+
+# libpython = 'cpython/build/lib.linux-x86_64-3.13'
+#assert os.path.isdir(libpython)
+assert os.path.isfile(libpython)
+os.system('ldd ' + libpython)
+
+build_linux = False
+if not os.path.isdir('linux'):
+	cmd = 'git clone --depth 1 https://github.com/torvalds/linux.git'.split()
+	print(cmd)
+	subprocess.check_call(cmd)
+	build_linux = True
+
+#cmd = 'git clone --depth 1 https://github.com/jaromaz/yosild.git'.split()
+#print(cmd)
+#subprocess.check_call(cmd)
+
+#https://gist.github.com/ppoffice/d867d9fba0bc687cb28c4d428baf1aa5
+
+# https://github.com/iyht/linux-kernel-qemu
+
+if '--install' in sys.argv:
+	os.system('apt-get install libncurses-dev gawk flex bison openssl libssl-dev dkms libelf-dev libudev-dev libpci-dev libiberty-dev autoconf bc llvm cpio qemu-system-x86 xz-utils -y')
+
+## https://unix.stackexchange.com/questions/762349/what-should-do-to-generate-a-minimal-linux-kernel
+## https://github.com/bradfitz/minimal-qemu-linux/blob/master/kernel-config.txt
+#CONFIG_BINFMT_ELF=y
+#CONFIG_COMPAT_BINFMT_ELF=y
+#CONFIG_ELFCORE=y
+#CONFIG_INET=y
+#CONFIG_MULTIUSER=y
+#CONFIG_PRINTK=y
+#CONFIG_ELF_CORE=y
+#CONFIG_HAVE_KVM=y
+#CONFIG_VIRTUALIZATION=y
+#CONFIG_HAVE_GENERIC_VDSO=y
+#CONFIG_GENERIC_GETTIMEOFDAY=y
+#CONFIG_GENERIC_VDSO_TIME_NS=y
+#CONFIG_FONT_SUPPORT=y
+#CONFIG_FONT_8x16=y
+#CONFIG_FONT_AUTOSELECT=y
+#CONFIG_GENERIC_ALLOCATOR=y
+#CONFIG_INTERVAL_TREE=y
+#CONFIG_XARRAY_MULTI=y
+#CONFIG_ASSOCIATIVE_ARRAY=y
+#CONFIG_HAS_IOMEM=y
+#CONFIG_HAS_IOPORT=y
+#CONFIG_HAS_IOPORT_MAP=y
+
+
+def parse_linux_config(cfg):
+	p = {}
+	for ln in cfg.splitlines():
+		ln = ln.strip()
+		if ln.startswith('#') or not ln: continue
+		if '=' not in ln: continue  # Skip lines without '='
+		#key , value = ln.split('=')
+		key   = ln[ : ln.index('=') ]
+		value = ln[ ln.index('=')+1 : ]
+		p[key] = value
+	return p
+
+LINUX_MIN_OPTS = '''
+CONFIG_BINFMT_ELF
+CONFIG_COMPAT_BINFMT_ELF
+CONFIG_ELFCORE
+CONFIG_PRINTK
+CONFIG_ELF_CORE
+CONFIG_HAVE_KVM
+CONFIG_VIRTUALIZATION
+CONFIG_HAVE_GENERIC_VDSO
+CONFIG_GENERIC_GETTIMEOFDAY
+CONFIG_GENERIC_VDSO_TIME_NS
+CONFIG_HAS_DMA
+CONFIG_DMA_OPS
+CONFIG_BINARY_PRINTF
+CONFIG_VGA_CONSOLE
+CONFIG_SERIAL_CORE
+CONFIG_SERIAL_CORE_CONSOLE
+CONFIG_TTY
+CONFIG_INPUT_KEYBOARD
+CONFIG_64BIT
+CONFIG_X86_64
+CONFIG_X86
+CONFIG_INSTRUCTION_DECODER
+CONFIG_MMU
+CONFIG_X86_64_SMP
+CONFIG_SMP
+CONFIG_X86_EXTENDED_PLATFORM
+CONFIG_X86_SUPPORTS_MEMORY_FAILURE
+CONFIG_SCHED_OMIT_FRAME_POINTER
+CONFIG_HYPERVISOR_GUEST
+CONFIG_PARAVIRT
+CONFIG_X86_TSC
+CONFIG_X86_HAVE_PAE
+CONFIG_X86_CMPXCHG64
+CONFIG_X86_CMOV
+CONFIG_CPU_SUP_INTEL
+CONFIG_CPU_SUP_AMD
+CONFIG_MICROCODE
+CONFIG_X86_MSR
+CONFIG_X86_CPUID
+CONFIG_X86_5LEVEL
+CONFIG_X86_DIRECT_GBPAGES
+CONFIG_HZ_PERIODIC
+CONFIG_HZ_1000
+CONFIG_RELOCATABLE
+CONFIG_DYNAMIC_MEMORY_LAYOUT
+CONFIG_DECOMPRESS_GZIP
+CONFIG_HAVE_KERNEL_GZIP
+CONFIG_KERNEL_GZIP
+CONFIG_SYSVIPC
+CONFIG_SYSVIPC_SYSCTL
+CONFIG_TICK_ONESHOT
+CONFIG_NO_HZ_COMMON
+CONFIG_USE_X86_SEG_SUPPORT
+CONFIG_EARLY_PRINTK
+CONFIG_GENERIC_CPU
+CONFIG_NET
+CONFIG_INET
+CONFIG_NET_CORE
+CONFIG_PACKET
+CONFIG_UNIX
+CONFIG_INET_UDP_DIAG
+CONFIG_IP_MULTICAST
+CONFIG_VIRTIO
+CONFIG_VIRTIO_PCI
+CONFIG_VIRTIO_NET
+CONFIG_VIRTIO_MENU
+CONFIG_PCI
+CONFIG_PCI_MSI
+CONFIG_PCI_MSI_IRQ_DOMAIN
+CONFIG_DEVTMPFS
+CONFIG_DEVTMPFS_MOUNT
+'''.strip().splitlines()
+
+# CONFIG_X86_AMD_PLATFORM_DEVICE
+
+LINUX_CONFIG = {k:True for k in LINUX_MIN_OPTS}
+
+def min_linux_cfg(cfg):
+	for k in cfg:
+		v = cfg[k]
+		if v not in ('y', 'n'): continue
+		if k.startswith( ('CONFIG_LD_','CONFIG_CC_', 'CONFIG_AS_', 'CONFIG_GCC_', 'CONFIG_GCC10_', 'CONFIG_THREAD_' ) ): continue
+		if k in LINUX_CONFIG:
+			if LINUX_CONFIG[k]:
+				cfg[k] = 'y'
+			else:
+				cfg[k] = 'n'
+		elif v == 'y':
+			cfg[k] = 'n'
+
+def med_linux_cfg(cfg):
+	for k in cfg:
+		v = cfg[k]
+		if v != 'y': continue
+
+if build_linux or '--build-linux' in sys.argv:
+	# Use config file from tiny-qemu-virtio-kernel-config if it exists
+	# Otherwise copy existing config if linux.config exists, otherwise use .config
+	config_file = 'tiny-qemu-virtio-kernel-config/config-6.2-ubuntu-hwe'
+	if os.path.isfile(config_file):
+		print(f'Using kernel config file: {config_file}')
+		os.system(f'cp -v {config_file} ./linux/.config')
+	elif os.path.isfile('./linux.config'):
+		os.system('cp -v ./linux.config ./linux/.config')
+	else:
+		# If no linux.config, try to use existing .config or create from defconfig
+		if not os.path.isfile('./linux/.config'):
+			print('No linux.config or linux/.config found, creating from defconfig...')
+			os.system('cd linux && make ARCH=x86_64 defconfig')
+	
+	# Read current config and ensure networking is enabled
+	if os.path.isfile('./linux/.config'):
+		cfg_content = open('./linux/.config', 'rb').read().decode('utf-8')
+		cfg = parse_linux_config(cfg_content)
+		
+		# Ensure networking options are enabled
+		networking_opts = [
+			'CONFIG_NET', 'CONFIG_INET', 'CONFIG_NET_CORE', 'CONFIG_PACKET',
+			'CONFIG_UNIX', 'CONFIG_INET_UDP_DIAG', 'CONFIG_IP_MULTICAST',
+			'CONFIG_VIRTIO', 'CONFIG_VIRTIO_PCI', 'CONFIG_VIRTIO_NET',
+			'CONFIG_VIRTIO_MENU', 'CONFIG_PCI', 'CONFIG_PCI_MSI',
+			'CONFIG_PCI_MSI_IRQ_DOMAIN', 'CONFIG_DEVTMPFS', 'CONFIG_DEVTMPFS_MOUNT'
+		]
+		
+		for opt in networking_opts:
+			cfg[opt] = 'y'
+		
+		# Write updated config (preserve original structure with comments)
+		# Read original to preserve comments and order
+		original_lines = cfg_content.splitlines()
+		config_lines = []
+		seen_opts = set()
+		
+		# First, add all original lines (preserving comments and structure)
+		for ln in original_lines:
+			ln_stripped = ln.strip()
+			if ln_stripped.startswith('#') or not ln_stripped:
+				config_lines.append(ln)
+			elif '=' in ln_stripped:
+				key = ln_stripped[:ln_stripped.index('=')]
+				if key in cfg:
+					config_lines.append(key + '=' + cfg[key])
+					seen_opts.add(key)
+				else:
+					config_lines.append(ln)
+			else:
+				config_lines.append(ln)
+		
+		# Add any new options that weren't in the original
+		for opt in networking_opts:
+			if opt not in seen_opts:
+				config_lines.append(opt + '=y')
+		
+		out = '\n'.join(config_lines)
+		open('./linux/.config', 'wb').write(out.encode('utf-8'))
+		print('Updated kernel config with networking support')
+	
+	os.system('cd linux && make -j1')
+	#sys.exit()
+
+#init = '''
+#print("hi")
+#'''
+#open('/tmp/init', 'wb').write(init.encode('utf-8'))
+
+cpio = '/tmp/root.cpio'
+cmd = [
+	'cpio',
+	'--create',
+	'--format=newc',  #(SVR4) portable format, which supports file systems having more than 65536 i‐nodes. (4294967295 bytes)
+	#'-o',
+	#'-H',
+	#'newc',
+	#'--no-absolute-filenames',
+	#'--make-directories',
+	#'--sparse',
+	#'--file=%s' % cpio,
+	#'.',
+	#'-o',
+
+	#'--create',
+	#'./init',
+]
+#print(cmd)
+#subprocess.check_call(cmd, cwd='/tmp')
+
+
+#use_hash_seed
+#export PYTHONHASHSEED=0
+
+# _PyCoreConfig_InitCompatConfig()
+#API_COMPAT = 1
+# _PyCoreConfig_InitPythonConfig()
+#API_PYTHON = 2
+# _PyCoreConfig_InitIsolatedConfig()
+#API_ISOLATED = 3
+
+test = r'''
+#include <stdio.h>
+
+
+#ifndef Py_BUILD_CORE_MODULE
+#  define Py_BUILD_CORE_MODULE
+#endif
+#define PY_SSIZE_T_CLEAN
+
+#include <Python.h>
+
+#include "pycore_initconfig.h"    // _PyConfig_InitCompatConfig()
+#include "pycore_runtime.h"       // _PyRuntime
+#include "pycore_import.h"        // _PyImport_FrozenBootstrap
+
+
+int main() {
+	printf("hello kernel!!!!\n");
+	// required to bypass _Py_HashRandomization_Init in bootstrap_hash.c
+	// calls some other program or /dev/urandom maybe? see pyurandom
+	setenv("PYTHONHASHSEED", "420", 1);
+	setenv("PYTHONUTF8", "1", 1);
+	setenv("PYTHONIOENCODING", "utf-8:surrogateescape", 1);
+	setenv("PYTHONPATH", "/", 1);
+	setenv("PYTHONHOME", "/", 1);
+
+
+PyStatus status;
+
+status = _PyRuntime_Initialize();
+if (_PyStatus_EXCEPTION(status)) {
+	Py_ExitStatusException(status);
+}
+_PyRuntimeState *runtime = &_PyRuntime;
+
+
+PyConfig config;
+_PyConfig_InitCompatConfig(&config);
+//config.isolated = 1;  // isolated forces use_environment to 0
+config.site_import = 0;
+config.write_bytecode = 0;
+config.verbose = 1;
+config.user_site_directory = 0;
+config.parse_argv = 0;
+config.use_environment = 1;
+config.filesystem_encoding = L"utf-8";
+
+	//sleep(10);
+	//Py_SetProgramName("");  /* optional but recommended */
+	//Py_Initialize();
+printf("py init compat config ok!!!!\n");
+
+status = Py_InitializeFromConfig(&config);
+
+printf("py init from config ok!!!!\n");
+
+if (_PyStatus_EXCEPTION(status)) {
+	printf("PROBLEM!!!!\n");
+	Py_ExitStatusException(status);
+}
+
+
+PyConfig_Clear(&config);
+printf("py init run test...\n");
+
+//PyRun_SimpleString("print('hi from python')");
+
+
+	printf("TEST OK!!!!\n");
+	Py_FinalizeEx();
+	printf("EXIT OK!!!!\n");
+	return 0;
+}
+'''
+
+## https://stackoverflow.com/questions/67891197/ctypes-cpython-39-x86-64-linux-gnu-so-undefined-symbol-pyfloat-type-in-embedd
+test_py = r'''
+import ctypes
+print(ctypes)
+dll = ctypes.CDLL("")
+print(dll)
+print(dll.fopen)
+'''
+
+# Network setup wrapper - configures guest network interface when using TAP
+network_setup_init = r'''
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <linux/if.h>
+#include <linux/if_arp.h>
+#include <sys/mount.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <dirent.h>
+
+#define GUEST_IP "192.168.100.2"
+#define GUEST_NETMASK "255.255.255.0"
+#define GUEST_NETWORK "192.168.100.0"
+#define GUEST_PREFIX_LEN 24
+
+/* Mount /proc if not already mounted */
+int mount_proc(void) {
+    /* Check if /proc is already mounted */
+    if (access("/proc/version", F_OK) == 0) {
+        return 0; /* Already mounted */
+    }
+    
+    /* Create /proc directory if it doesn't exist */
+    if (mkdir("/proc", 0555) < 0 && errno != EEXIST) {
+        fprintf(stderr, "WARNING: Failed to create /proc directory: %s\n", strerror(errno));
+    }
+    
+    /* Mount /proc using mount() system call */
+    if (mount("proc", "/proc", "proc", 0, NULL) < 0) {
+        if (errno == EBUSY) {
+            /* Already mounted, that's fine */
+            return 0;
+        }
+        fprintf(stderr, "WARNING: Failed to mount /proc: %s\n", strerror(errno));
+        return -1;
+    }
+    
+    return 0;
+}
+
+/* Find the first network interface using /proc/net/dev (doesn't require /sys) */
+int find_network_interface(char *ifname, size_t ifname_len) {
+    FILE *net_dev;
+    char line[256];
+    int retries = 10;
+    int delay_us = 200000; /* 200ms */
+    
+    /* First, make sure /proc is mounted */
+    if (mount_proc() < 0) {
+        fprintf(stderr, "WARNING: Could not mount /proc, trying anyway...\n");
+    }
+    
+    /* Retry a few times - network interface might not be ready immediately */
+    while (retries > 0) {
+        net_dev = fopen("/proc/net/dev", "r");
+        if (!net_dev) {
+            retries--;
+            if (retries > 0) {
+                usleep(delay_us);
+                continue;
+            }
+            fprintf(stderr, "ERROR: Cannot open /proc/net/dev: %s\n", strerror(errno));
+            return -1;
+        }
+        
+        /* Skip header lines */
+        if (fgets(line, sizeof(line), net_dev) == NULL) {
+            fclose(net_dev);
+            retries--;
+            if (retries > 0) {
+                usleep(delay_us);
+                continue;
+            }
+            return -1;
+        }
+        if (fgets(line, sizeof(line), net_dev) == NULL) {
+            fclose(net_dev);
+            retries--;
+            if (retries > 0) {
+                usleep(delay_us);
+                continue;
+            }
+            return -1;
+        }
+        
+        /* Read interface lines */
+        while (fgets(line, sizeof(line), net_dev)) {
+            char *colon = strchr(line, ':');
+            if (!colon) continue;
+            
+            /* Extract interface name (everything before ':') */
+            char *name_start = line;
+            /* Skip leading whitespace */
+            while (*name_start == ' ' || *name_start == '\t') {
+                name_start++;
+            }
+            
+            size_t name_len = colon - name_start;
+            /* Trim trailing whitespace */
+            while (name_len > 0 && (name_start[name_len - 1] == ' ' || name_start[name_len - 1] == '\t')) {
+                name_len--;
+            }
+            
+            if (name_len == 0) continue;
+            if (name_len >= ifname_len) name_len = ifname_len - 1;
+            
+            memcpy(ifname, name_start, name_len);
+            ifname[name_len] = '\0';
+            
+            /* Skip lo (loopback) */
+            if (strcmp(ifname, "lo") == 0) {
+                continue;
+            }
+            
+            /* Found a network interface */
+            fclose(net_dev);
+            return 0;
+        }
+        
+        fclose(net_dev);
+        
+        retries--;
+        if (retries > 0) {
+            usleep(delay_us);
+        }
+    }
+    
+    return -1;
+}
+
+/* Configure network interface using ioctl */
+int configure_interface(const char *ifname, const char *ip_str, const char *netmask_str) {
+    int sockfd;
+    struct ifreq ifr;
+    struct sockaddr_in *sin;
+    struct in_addr ip, netmask;
+    
+    /* Create socket for ioctl */
+    sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sockfd < 0) {
+        fprintf(stderr, "ERROR: Failed to create socket: %s\n", strerror(errno));
+        return -1;
+    }
+    
+    /* Get interface name */
+    memset(&ifr, 0, sizeof(ifr));
+    strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+    
+    /* Get interface flags */
+    if (ioctl(sockfd, SIOCGIFFLAGS, &ifr) < 0) {
+        fprintf(stderr, "ERROR: Failed to get interface flags for %s: %s\n", ifname, strerror(errno));
+        close(sockfd);
+        return -1;
+    }
+    
+    /* Set IP address */
+    memset(&ifr, 0, sizeof(ifr));
+    strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+    sin = (struct sockaddr_in *)&ifr.ifr_addr;
+    sin->sin_family = AF_INET;
+    
+    if (inet_aton(ip_str, &ip) == 0) {
+        fprintf(stderr, "ERROR: Invalid IP address: %s\n", ip_str);
+        close(sockfd);
+        return -1;
+    }
+    sin->sin_addr = ip;
+    
+    if (ioctl(sockfd, SIOCSIFADDR, &ifr) < 0) {
+        fprintf(stderr, "ERROR: Failed to set IP address for %s: %s\n", ifname, strerror(errno));
+        close(sockfd);
+        return -1;
+    }
+    
+    /* Set netmask */
+    memset(&ifr, 0, sizeof(ifr));
+    strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+    sin = (struct sockaddr_in *)&ifr.ifr_netmask;
+    sin->sin_family = AF_INET;
+    
+    if (inet_aton(netmask_str, &netmask) == 0) {
+        fprintf(stderr, "ERROR: Invalid netmask: %s\n", netmask_str);
+        close(sockfd);
+        return -1;
+    }
+    sin->sin_addr = netmask;
+    
+    if (ioctl(sockfd, SIOCSIFNETMASK, &ifr) < 0) {
+        fprintf(stderr, "ERROR: Failed to set netmask for %s: %s\n", ifname, strerror(errno));
+        close(sockfd);
+        return -1;
+    }
+    
+    /* Bring interface up */
+    memset(&ifr, 0, sizeof(ifr));
+    strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+    if (ioctl(sockfd, SIOCGIFFLAGS, &ifr) < 0) {
+        fprintf(stderr, "ERROR: Failed to get interface flags: %s\n", strerror(errno));
+        close(sockfd);
+        return -1;
+    }
+    
+    /* Bring interface up - only set IFF_UP, not IFF_RUNNING (kernel sets that) */
+    ifr.ifr_flags |= IFF_UP;
+    if (ioctl(sockfd, SIOCSIFFLAGS, &ifr) < 0) {
+        fprintf(stderr, "ERROR: Failed to bring interface up: %s\n", strerror(errno));
+        close(sockfd);
+        return -1;
+    }
+    
+    /* Verify the configuration */
+    memset(&ifr, 0, sizeof(ifr));
+    strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+    
+    /* Check if IP was set correctly */
+    sin = (struct sockaddr_in *)&ifr.ifr_addr;
+    if (ioctl(sockfd, SIOCGIFADDR, &ifr) < 0) {
+        fprintf(stderr, "WARNING: Could not verify IP address: %s\n", strerror(errno));
+    } else {
+        char actual_ip[INET_ADDRSTRLEN];
+        if (inet_ntop(AF_INET, &sin->sin_addr, actual_ip, sizeof(actual_ip))) {
+            printf("Verified IP address: %s\n", actual_ip);
+            if (strcmp(actual_ip, ip_str) != 0) {
+                fprintf(stderr, "WARNING: IP mismatch! Expected %s, got %s\n", ip_str, actual_ip);
+            }
+        }
+    }
+    
+    /* Check interface flags */
+    memset(&ifr, 0, sizeof(ifr));
+    strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+    if (ioctl(sockfd, SIOCGIFFLAGS, &ifr) < 0) {
+        fprintf(stderr, "WARNING: Could not verify interface flags: %s\n", strerror(errno));
+    } else {
+        if (ifr.ifr_flags & IFF_UP) {
+            printf("Interface %s is UP\n", ifname);
+        } else {
+            fprintf(stderr, "ERROR: Interface %s is not UP!\n", ifname);
+            close(sockfd);
+            return -1;
+        }
+    }
+    
+    close(sockfd);
+    return 0;
+}
+
+/* Add route - kernel auto-creates local route when IP is set, so this is optional */
+int add_route(const char *network, const char *netmask, const char *ifname) {
+    /* Kernel automatically creates a local route when we set the IP address */
+    /* So we don't need to explicitly add a route */
+    (void)network;
+    (void)netmask;
+    (void)ifname;
+    return 0;
+}
+
+int main(int argc, char *argv[]) {
+    char ifname[IFNAMSIZ];
+    int use_tap = 0;
+    
+    /* Check if we should set up networking (TAP mode) */
+    /* For now, always try to set up networking when using TAP */
+    /* We can check an environment variable or argument later */
+    if (argc > 1 && strcmp(argv[1], "--no-network") == 0) {
+        use_tap = 0;
+    } else {
+        /* Try to set up networking - it's safe to do even if not using TAP */
+        use_tap = 1;
+    }
+    
+    if (use_tap) {
+        printf("Setting up network interface...\n");
+        fflush(stdout);
+        fflush(stderr);
+        
+        /* Find network interface */
+        if (find_network_interface(ifname, sizeof(ifname)) < 0) {
+            fprintf(stderr, "ERROR: No network interface found!\n");
+            fprintf(stderr, "       Network interface may not be ready yet.\n");
+            fprintf(stderr, "       Continuing anyway - echo server may not work.\n");
+            fflush(stderr);
+            /* Continue - echo server might work without network config */
+        } else {
+            printf("Found network interface: %s\n", ifname);
+            fflush(stdout);
+            
+            /* Configure interface */
+            if (configure_interface(ifname, GUEST_IP, GUEST_NETMASK) < 0) {
+                fprintf(stderr, "ERROR: Failed to configure network interface!\n");
+                fprintf(stderr, "       Check permissions and interface status.\n");
+                fprintf(stderr, "       Continuing anyway - echo server may not work.\n");
+                fflush(stderr);
+                /* Continue - echo server might work without network config */
+            } else {
+                printf("Configured %s with IP %s/%s\n", ifname, GUEST_IP, GUEST_NETMASK);
+                fflush(stdout);
+                
+                /* Try to add route (non-critical) */
+                add_route(GUEST_NETWORK, GUEST_NETMASK, ifname);
+                
+                /* Give the interface a moment to stabilize */
+                printf("Waiting for interface to stabilize...\n");
+                fflush(stdout);
+                usleep(1000000); /* 1 second - give more time for interface to be ready */
+                
+                /* Verify interface is still up and has IP */
+                int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+                if (sockfd >= 0) {
+                    struct ifreq ifr;
+                    memset(&ifr, 0, sizeof(ifr));
+                    strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+                    if (ioctl(sockfd, SIOCGIFFLAGS, &ifr) == 0) {
+                        if (ifr.ifr_flags & IFF_UP) {
+                            printf("Interface %s verified UP\n", ifname);
+                        } else {
+                            fprintf(stderr, "WARNING: Interface %s is not UP after configuration!\n", ifname);
+                        }
+                    }
+                    close(sockfd);
+                }
+                
+                printf("Network setup complete. Starting echo server...\n");
+                fflush(stdout);
+            }
+        }
+    }
+    
+    /* Execute echo server */
+    /* If echo_server exists, use it, otherwise exec /init (old behavior) */
+    if (access("/echo_server", F_OK) == 0) {
+        fprintf(stderr, "Executing /echo_server...\n");
+        fflush(stderr);
+        execv("/echo_server", (char *[]){"/echo_server", NULL});
+    } else {
+        /* Fallback: try to exec original init if it's the echo server */
+        fprintf(stderr, "Trying /init_orig...\n");
+        fflush(stderr);
+        execv("/init_orig", (char *[]){"/init_orig", NULL});
+    }
+    
+    /* If we get here, exec failed */
+    fprintf(stderr, "ERROR: Failed to exec echo server: %s\n", strerror(errno));
+    fprintf(stderr, "       Tried: /echo_server and /init_orig\n");
+    return 1;
+}
+'''
+
+test_echo_server = r'''
+#define _DEFAULT_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <errno.h>
+#include <stdbool.h>
+
+#define BUFFER_SIZE 4096
+#define MAX_HOSTNAME_LEN 256
+
+static volatile bool running = true;
+static int sockfd = -1;
+
+static struct {
+    unsigned long packets_received;
+    unsigned long packets_sent;
+    unsigned long errors;
+} stats = {0, 0, 0};
+
+void signal_handler(int sig) {
+    (void)sig;
+    printf("\n\nShutting down echo server...\n");
+    running = false;
+    if (sockfd >= 0) {
+        close(sockfd);
+        sockfd = -1;
+    }
+}
+
+void print_stats(void) {
+    printf("\n");
+    printf("============================================================\n");
+    printf("Echo Server Statistics\n");
+    printf("============================================================\n");
+    printf("Packets received: %lu\n", stats.packets_received);
+    printf("Packets echoed:   %lu\n", stats.packets_sent);
+    printf("Errors:           %lu\n", stats.errors);
+    printf("============================================================\n");
+}
+
+int resolve_host(const char *hostname, struct sockaddr_in *addr) {
+    struct hostent *he;
+    struct in_addr ipv4_addr;
+    
+    /* Try to parse as IP address first (handles 0.0.0.0, 127.0.0.1, etc.) */
+    if (inet_aton(hostname, &ipv4_addr) != 0) {
+        addr->sin_addr = ipv4_addr;
+        return 0;
+    }
+    
+    /* Try to resolve as hostname (may not work in minimal environment) */
+    he = gethostbyname(hostname);
+    if (he == NULL) {
+        return -1;
+    }
+    
+    if (he->h_addrtype != AF_INET) {
+        return -1;
+    }
+    
+    memcpy(&addr->sin_addr, he->h_addr_list[0], he->h_length);
+    return 0;
+}
+
+int run_server(const char *host, int port) {
+    struct sockaddr_in server_addr, client_addr;
+    socklen_t client_len = sizeof(client_addr);
+    char buffer[BUFFER_SIZE];
+    ssize_t bytes_received, bytes_sent;
+    char client_ip[INET_ADDRSTRLEN];
+    char server_ip[INET_ADDRSTRLEN];
+    int opt = 1;
+    
+    sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sockfd < 0) {
+        fprintf(stderr, "ERROR: Failed to create socket: %s\n", strerror(errno));
+        return 1;
+    }
+    
+    if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
+        fprintf(stderr, "WARNING: Failed to set SO_REUSEADDR: %s\n", strerror(errno));
+    }
+    
+    memset(&server_addr, 0, sizeof(server_addr));
+    server_addr.sin_family = AF_INET;
+    server_addr.sin_port = htons(port);
+    
+    if (resolve_host(host, &server_addr) < 0) {
+        fprintf(stderr, "ERROR: Failed to resolve host '%s': %s\n", host, strerror(errno));
+        close(sockfd);
+        return 1;
+    }
+    
+    if (bind(sockfd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
+        if (errno == EACCES) {
+            fprintf(stderr, "ERROR: Permission denied binding to port %d\n", port);
+            fprintf(stderr, "Port %d may require root privileges.\n", port);
+            fprintf(stderr, "Try using a port >= 1024 (e.g., 8080) or run with sudo:\n");
+            fprintf(stderr, "  sudo ./echo_server %s %d\n", host, port);
+        } else {
+            fprintf(stderr, "ERROR: Failed to bind to %s:%d: %s\n", host, port, strerror(errno));
+            if (port < 1024) {
+                fprintf(stderr, "Note: Ports < 1024 typically require root privileges on Linux\n");
+            }
+        }
+        close(sockfd);
+        return 1;
+    }
+    
+    socklen_t server_len = sizeof(server_addr);
+    if (getsockname(sockfd, (struct sockaddr *)&server_addr, &server_len) < 0) {
+        fprintf(stderr, "WARNING: Failed to get socket name: %s\n", strerror(errno));
+        inet_ntop(AF_INET, &server_addr.sin_addr, server_ip, INET_ADDRSTRLEN);
+    } else {
+        inet_ntop(AF_INET, &server_addr.sin_addr, server_ip, INET_ADDRSTRLEN);
+    }
+    
+    printf("============================================================\n");
+    printf("UDP Echo Server\n");
+    printf("============================================================\n");
+    printf("Listening on: %s:%d\n", server_ip, ntohs(server_addr.sin_port));
+    printf("Press Ctrl+C to stop\n");
+    printf("============================================================\n");
+    printf("\n");
+    fflush(stdout);
+    
+    while (running) {
+        bytes_received = recvfrom(sockfd, buffer, BUFFER_SIZE - 1, 0,
+                                  (struct sockaddr *)&client_addr, &client_len);
+        
+        if (bytes_received < 0) {
+            if (running) {
+                stats.errors++;
+                fprintf(stderr, "ERROR: Socket error: %s\n", strerror(errno));
+            }
+            continue;
+        }
+        
+        stats.packets_received++;
+        buffer[bytes_received] = '\0';
+        
+        inet_ntop(AF_INET, &client_addr.sin_addr, client_ip, INET_ADDRSTRLEN);
+        
+        bytes_sent = sendto(sockfd, buffer, bytes_received, 0,
+                           (struct sockaddr *)&client_addr, client_len);
+        
+        if (bytes_sent < 0) {
+            stats.errors++;
+            fprintf(stderr, "ERROR: Failed to send echo to %s:%d: %s\n",
+                    client_ip, ntohs(client_addr.sin_port), strerror(errno));
+        } else {
+            stats.packets_sent++;
+            
+            bool is_printable = true;
+            for (ssize_t i = 0; i < bytes_received; i++) {
+                if (buffer[i] < 32 || buffer[i] > 126) {
+                    if (buffer[i] != '\n' && buffer[i] != '\r' && buffer[i] != '\t') {
+                        is_printable = false;
+                        break;
+                    }
+                }
+            }
+            
+            if (is_printable && bytes_received > 0) {
+                char display[51];
+                size_t display_len = (bytes_received < 50) ? bytes_received : 50;
+                memcpy(display, buffer, display_len);
+                display[display_len] = '\0';
+                printf("[%lu] Echoed %zd bytes from %s:%d: %s\n",
+                       stats.packets_received, bytes_received,
+                       client_ip, ntohs(client_addr.sin_port), display);
+            } else {
+                printf("[%lu] Echoed %zd bytes from %s:%d\n",
+                       stats.packets_received, bytes_received,
+                       client_ip, ntohs(client_addr.sin_port));
+            }
+        }
+    }
+    
+    return 0;
+}
+
+int main(int argc, char *argv[]) {
+    const char *host = "0.0.0.0";
+    int port = 8023;
+    
+    /* Flush output immediately for debugging */
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    
+    printf("Echo server starting...\n");
+    fflush(stdout);
+    
+    if (argc >= 2) {
+        host = argv[1];
+    }
+    if (argc >= 3) {
+        port = atoi(argv[2]);
+        if (port < 1 || port > 65535) {
+            fprintf(stderr, "ERROR: Port must be between 1 and 65535\n");
+            return 1;
+        }
+    }
+    
+    printf("Binding to %s:%d\n", host, port);
+    fflush(stdout);
+    
+    signal(SIGINT, signal_handler);
+    signal(SIGTERM, signal_handler);
+    
+    int result = run_server(host, port);
+    
+    print_stats();
+    
+    return result;
+}
+'''
+
+test = r'''
+#define PY_SSIZE_T_CLEAN
+
+#include <Python.h>
+
+
+    int main(int argc, char **argv)
+    {
+        PyStatus status;
+
+        PyConfig config;
+        PyConfig_InitPythonConfig(&config);
+        config.isolated = 1;
+config.filesystem_encoding = L"utf-8";
+//config.verbose = 1;
+config.stdio_encoding = L"utf-8";
+config.stdio_errors = L"utf-8";
+
+config.write_bytecode = 0;
+config.site_import = 0;
+config.user_site_directory = 0;
+config.use_frozen_modules = 0;
+config.use_hash_seed = 1;
+config.hash_seed = 123;
+
+        /* Decode command line arguments.
+           Implicitly preinitialize Python (in isolated mode). */
+        status = PyConfig_SetBytesArgv(&config, argc, argv);
+        if (PyStatus_Exception(status)) {
+            goto exception;
+        }
+		printf("py preinit ok!!!!\n");
+
+        status = Py_InitializeFromConfig(&config);
+		printf("py init from config ok!!!!\n");
+        if (PyStatus_Exception(status)) {
+            goto exception;
+        }
+		printf("py init from config OK!!!!\n");
+
+        //PyConfig_Clear(&config);
+		printf("py init run test!!!!\n");
+
+		PyRun_SimpleString(R"RAWSTRING(%s)RAWSTRING");
+        //return Py_RunMain();
+        return 0;
+
+    exception:
+        //PyConfig_Clear(&config);
+        if (PyStatus_IsExit(status)) {
+            return status.exitcode;
+        }
+        /* Display the error message and exit the process with
+           non-zero exit code */
+        Py_ExitStatusException(status);
+    }
+
+''' % test_py
+
+testok = r'''
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+	printf("hello kernel!!!!!!!!!!!!!!!!!!!\n");
+
+	return 0;
+}
+'''
+
+
+## https://docs.python.org/3/extending/embedding.html#pure-embedding
+
+#cmd = 'cd /tmp/root/ && find . | cpio --no-absolute-filenames --create --format=newc | gzip > /tmp/root.cpio.gz'
+
+# Only set up Linux initrd if not using minikraft
+# Minikraft doesn't need an initrd - it's a unikernel
+if '--minikraft' not in sys.argv:
+	if '--clean' in sys.argv:
+		os.system('rm -rf /tmp/test')
+		subprocess.run(['sudo', 'rm', '-rf', '/tmp/test'], check=False)
+	# Ensure /tmp/test directory exists and is writable
+	try:
+		os.makedirs('/tmp/test', exist_ok=True)
+	except (PermissionError, OSError):
+		# If we can't create it, try with sudo
+		subprocess.run(['sudo', 'mkdir', '-p', '/tmp/test'], check=False)
+		# Try to fix ownership if needed
+		try:
+			import pwd
+			current_user = pwd.getpwuid(os.getuid()).pw_name
+			subprocess.run(['sudo', 'chown', '-R', current_user + ':' + current_user, '/tmp/test'], check=False)
+		except:
+			pass
+	#os.system('touch /tmp/test/init')
+	if not os.path.isdir('/tmp/test/usr/local/lib'):
+		os.makedirs( '/tmp/test/usr/local/lib')
+		os.system('cp -Rv /usr/local/lib/python3.15 /tmp/test/usr/local/lib/.')
+
+	#if not os.path.isdir('/tmp/test/usr/lib'):
+	#	os.makedirs( '/tmp/test/usr/lib')
+
+	if not os.path.isdir('/tmp/test/lib'):
+		os.makedirs('/tmp/test/lib')
+
+	if not os.path.isdir('/tmp/test/lib64'):
+		os.makedirs('/tmp/test/lib64')
+
+	if not os.path.isdir('/tmp/test/lib/x86_64-linux-gnu/'):
+		os.makedirs('/tmp/test/lib/x86_64-linux-gnu/')
+
+
+	## https://stackoverflow.com/questions/45510948/how-to-launch-a-process-inside-a-minimal-linux-kernel-environment
+	os.system('cp -v /usr/local/lib/libpython3.15.so.1.0 /tmp/test/lib/.')
+	#os.system('cp -v /lib/x86_64-linux-gnu/libc.so.6 /tmp/test/lib/.')
+	#os.system('cp -v /lib64/ld-linux-x86-64.so.2 /tmp/test/lib/.')  ## just a symlink
+	#os.system('cp -v /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /tmp/test/lib/.')
+
+	os.system('cp -v /lib/x86_64-linux-gnu/libc.so.6 /tmp/test/lib/x86_64-linux-gnu/.')
+	os.system('cp -v /lib/x86_64-linux-gnu/libm.so.6 /tmp/test/lib/x86_64-linux-gnu/.')
+	os.system('cp -v /lib/x86_64-linux-gnu/libpthread.so.0 /tmp/test/lib/x86_64-linux-gnu/.')
+	os.system('cp -v /lib/x86_64-linux-gnu/libdl.so.2 /tmp/test/lib/x86_64-linux-gnu/.')
+	os.system('cp -v /lib/x86_64-linux-gnu/libutil.so.1 /tmp/test/lib/x86_64-linux-gnu/.')
+	os.system('cp -v /lib/x86_64-linux-gnu/libffi.so.8 /tmp/test/lib/x86_64-linux-gnu/.')
+
+	os.system('cp -v /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /tmp/test/lib/x86_64-linux-gnu/.')
+	os.system('cp -v /lib64/ld-linux-x86-64.so.2 /tmp/test/lib64/.')  ## just a symlink, but this required
+
+
+## https://stackoverflow.com/questions/45510948/how-to-launch-a-process-inside-a-minimal-linux-kernel-environment
+
+
+## https://stackoverflow.com/questions/58657036/where-is-linux-vdso-so-1-present-on-the-file-system
+
+# test_echo_server = r'''
+# int main (void)
+# {
+# }
+# '''
+# Only build Linux initrd if not using minikraft
+# Minikraft doesn't need an initrd - it's a unikernel
+if '--minikraft' not in sys.argv:
+	# Write test.c file - handle permission issues
+	try:
+		with open('/tmp/test.c', 'wb') as f:
+			f.write(test_echo_server.encode('utf-8'))
+	except PermissionError:
+		# If permission denied, try to fix ownership or use a temp file
+		print("Warning: Permission denied writing to /tmp/test.c")
+		print("         This may happen if you ran the script with sudo previously")
+		print("         Try: sudo rm /tmp/test.c")
+		# Try to remove and recreate
+		try:
+			os.remove('/tmp/test.c')
+			with open('/tmp/test.c', 'wb') as f:
+				f.write(test_echo_server.encode('utf-8'))
+		except:
+			print("Error: Could not write /tmp/test.c")
+			sys.exit(1)
+	# Echo server is a standalone C program, doesn't need Python
+	if '--static' in sys.argv:
+		cmd = 'gcc --static /tmp/test.c -o /tmp/test/echo_server -static-libgcc -lpthread -lm'.split()
+	else:
+		cmd = [
+			'gcc',
+			'/tmp/test.c', '-o', '/tmp/test/echo_server', 
+			'-static-libgcc', 
+			'-lpthread', 
+			'-lm'
+		]
+
+
+	print(cmd)
+	subprocess.check_call( cmd )
+	os.system('ldd /tmp/test/echo_server')
+	os.system('chmod +x /tmp/test/echo_server')
+	
+	# Create network setup wrapper as init
+	# Only set up network if using TAP mode
+	use_tap = '--tap' in sys.argv
+	if use_tap:
+		# Write network setup wrapper
+		with open('/tmp/init_network.c', 'wb') as f:
+			f.write(network_setup_init.encode('utf-8'))
+		
+		# Compile network setup wrapper
+		if '--static' in sys.argv:
+			init_cmd = 'gcc --static /tmp/init_network.c -o /tmp/test/init -static-libgcc'.split()
+		else:
+			init_cmd = [
+				'gcc',
+				'/tmp/init_network.c', '-o', '/tmp/test/init',
+				'-static-libgcc'
+			]
+		
+		print("Compiling network setup wrapper...")
+		print(init_cmd)
+		subprocess.check_call(init_cmd)
+		os.system('ldd /tmp/test/init')
+		os.system('chmod +x /tmp/test/init')
+	else:
+		# No TAP - just use echo server as init
+		os.system('cp /tmp/test/echo_server /tmp/test/init')
+		os.system('chmod +x /tmp/test/init')
+	
+	# Remove any existing cpio archive before creating a new one (avoid permission issues)
+	# Always try to remove with sudo first to handle cases where file was created by different user
+	subprocess.run(['sudo', 'rm', '-f', '/tmp/root.cpio.gz', '/tmp/root.cpio'], check=False)
+	try:
+		os.remove('/tmp/root.cpio.gz')
+	except:
+		pass
+	try:
+		os.remove('/tmp/root.cpio')
+	except:
+		pass
+	
+	# Create cpio archive
+	# Create in two steps to avoid pipe permission issues with redirection
+	if '--run' in sys.argv:
+		print("Creating initrd archive...")
+		# Step 1: Create cpio archive
+		cpio_cmd = 'cd /tmp/test/ && find . | cpio --create --format=newc > /tmp/root.cpio'
+		print(f"Running: {cpio_cmd}")
+		result = subprocess.run(cpio_cmd, shell=True).returncode
+		if result != 0:
+			print(f"ERROR: Failed to create cpio archive (exit code: {result})")
+			sys.exit(1)
+		
+		# Step 2: Compress with gzip
+		gzip_cmd = 'gzip -f /tmp/root.cpio'
+		print(f"Running: {gzip_cmd}")
+		result = subprocess.run(gzip_cmd, shell=True).returncode
+		if result != 0:
+			print(f"ERROR: Failed to compress archive (exit code: {result})")
+			sys.exit(1)
+		
+		if not os.path.exists('/tmp/root.cpio.gz'):
+			print("ERROR: /tmp/root.cpio.gz was not created")
+			sys.exit(1)
+		print("✓ Successfully created /tmp/root.cpio.gz")
+	else:
+		os.system('readelf -S /tmp/test/init')
+		cmd = 'cd /tmp/test/ && LD_PRELOAD=/tmp/test/lib/libpython3.15.so.1.0 ./init'
+		print(cmd)
+		os.system(cmd)
+		sys.exit()
+
+use_tap = '--tap' in sys.argv
+use_minikraft = '--minikraft' in sys.argv
+
+if use_minikraft:
+	cmd = 'python3 build.py build'
+	if use_tap:
+		cmd += ' --network=tap'
+	subprocess.check_call(cmd.split(), cwd = 'minikraft')
+	kernel = 'minikraft/build/minikraft.img'
+	# Minikraft echo server listens on port 8080
+	guest_port = 8080
+else:
+	kernel = os.path.expanduser('./linux/arch/x86_64/boot/bzImage')
+	# Linux echo server listens on port 8023
+	guest_port = 8023
+
+# User-mode networking doesn't require sudo
+# Only TAP networking typically requires sudo
+# NOTE: QEMU user-mode networking has known issues with UDP - packets may not be forwarded correctly
+# Consider using TAP networking for reliable UDP support
+use_sudo = False
+
+if use_tap:
+	# TAP networking - more reliable for UDP, requires sudo
+	use_sudo = True
+	tap_interface = 'tap0'
+	if '--tap-interface' in sys.argv:
+		tap_idx = sys.argv.index('--tap-interface')
+		if tap_idx + 1 < len(sys.argv):
+			tap_interface = sys.argv[tap_idx + 1]
+	
+	# Build QEMU command - minikraft doesn't need -initrd
+	qemu_cmd_base = [
+		'qemu-system-x86_64',
+		'-m', 'size=1G',
+		'--no-reboot',
+		'-kernel', kernel,
+		'-device', 'virtio-net-pci,netdev=mynet0,mac=52:54:00:12:34:56',
+		'-netdev', f'tap,id=mynet0,ifname={tap_interface},script=no,downscript=no,vhost=on',
+	]
+	
+	# Minikraft needs BIOS for multiboot, Linux needs initrd and append
+	if use_minikraft:
+		# Try to find BIOS for multiboot (optional, QEMU has defaults)
+		bios_paths = [
+			"/usr/share/qemu/bios-256k.bin",
+			"/usr/share/seabios/bios.bin",
+			"/usr/share/qemu/seabios.bin"
+		]
+		for bios_path in bios_paths:
+			if os.path.isfile(bios_path):
+				# Insert BIOS before -kernel
+				kernel_idx = qemu_cmd_base.index('-kernel')
+				qemu_cmd_base.insert(kernel_idx, '-bios')
+				qemu_cmd_base.insert(kernel_idx + 1, bios_path)
+				break
+	else:
+		qemu_cmd_base.extend([
+			'-initrd', '/tmp/root.cpio.gz',
+			'-append', 'panic=1 console=ttyS0',
+		])
+	
+	print(f"Using TAP networking with interface: {tap_interface}")
+	print("Note: TAP networking requires sudo and a configured TAP interface")
+	if use_minikraft:
+		print(f"      Minikraft echo server listens on port {guest_port}")
+		print("      Minikraft uses static IP: 192.168.100.2")
+		print("      Make sure TAP interface is set up:")
+		print("        cd minikraft && sudo ./setup_tap.sh")
+		print("      Verify TAP interface is up:")
+		print(f"        ip addr show {tap_interface}")
+		print("      Test connectivity:")
+		print(f"        ping -c 1 192.168.100.2")
+	else:
+		print("      Guest IP will typically be 192.168.100.2 (configured via DHCP)")
+else:
+	# User-mode networking - easier setup but UDP can be unreliable
+	# hostfwd syntax: hostfwd=udp:[hostaddr]:hostport-[guestaddr]:guestport
+	# Using :: for hostaddr means bind to all host interfaces (0.0.0.0)
+	# Forward host port to guest port (use same port for simplicity)
+	host_port = guest_port
+	hostfwd = f'hostfwd=udp::{host_port}-:{guest_port}'
+	
+	qemu_cmd_base = [
+		'qemu-system-x86_64',
+		'-m', 'size=1G',
+		'--no-reboot',
+		'-kernel', kernel,
+		'-device', 'virtio-net-pci,netdev=mynet0,mac=52:54:00:12:34:56',
+		'-netdev', f'user,id=mynet0,{hostfwd}',
+	]
+	
+	# Minikraft doesn't need initrd, Linux does
+	if not use_minikraft:
+		qemu_cmd_base.extend([
+			'-initrd', '/tmp/root.cpio.gz',
+			'-append', 'panic=1 console=ttyS0',
+		])
+	
+	print("Using user-mode networking (UDP may be unreliable)")
+	if use_minikraft:
+		print(f"      Port forwarding: host:{host_port} -> guest:{guest_port}")
+		print(f"      Minikraft echo server listens on port {guest_port}")
+	else:
+		print(f"      Port forwarding: host:{host_port} -> guest:{guest_port}")
+	print("For reliable UDP, use --tap option (requires TAP interface setup)")
+
+# Verify TAP interface is set up if using TAP networking
+if use_tap:
+	# Check if TAP interface exists and is configured
+	check_tap_cmd = ['ip', 'link', 'show', tap_interface]
+	try:
+		result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
+		if result.returncode != 0:
+			print(f"ERROR: TAP interface '{tap_interface}' not found!")
+			print(f"       Run: cd minikraft && sudo ./setup_tap.sh")
+			print(f"       Or create manually:")
+			print(f"         sudo ip tuntap add mode tap name {tap_interface}")
+			print(f"         sudo ip addr add 192.168.100.1/24 dev {tap_interface}")
+			print(f"         sudo ip link set {tap_interface} up")
+			sys.exit(1)
+		else:
+			# Check if interface is up
+			if 'state UP' not in result.stdout and 'state UNKNOWN' not in result.stdout:
+				print(f"WARNING: TAP interface '{tap_interface}' exists but may not be UP")
+				print(f"         Run: sudo ip link set {tap_interface} up")
+			
+			# Check if IP is configured
+			check_ip_cmd = ['ip', 'addr', 'show', tap_interface]
+			ip_result = subprocess.run(check_ip_cmd, capture_output=True, text=True, check=False)
+			if '192.168.100.1' not in ip_result.stdout:
+				print(f"WARNING: TAP interface '{tap_interface}' may not have IP configured")
+				print(f"         Expected: 192.168.100.1/24")
+				print(f"         Run: sudo ip addr add 192.168.100.1/24 dev {tap_interface}")
+			
+			# Check carrier status - NO-CARRIER is normal before QEMU connects
+			# But we'll check again after QEMU starts
+			if 'NO-CARRIER' in result.stdout:
+				print(f"NOTE: TAP interface '{tap_interface}' shows NO-CARRIER (normal before QEMU connects)")
+				print(f"      It should get carrier signal once QEMU attaches to it")
+	except FileNotFoundError:
+		print("WARNING: 'ip' command not found, cannot verify TAP interface")
+
+cmd = (['sudo'] + qemu_cmd_base) if use_sudo else qemu_cmd_base
+if '--nographic' in sys.argv:
+	# Use nographic mode - output goes to terminal
+	cmd.append('-nographic')
+elif '-append' in cmd:
+	# Check if using serial console (Linux kernels)
+	append_idx = cmd.index('-append')
+	if append_idx + 1 < len(cmd) and 'console=ttyS0' in cmd[append_idx + 1]:
+		# If using serial console but not nographic, redirect serial to stdio
+		cmd.extend(['-serial', 'stdio'])
+elif use_minikraft and '--nographic' not in sys.argv:
+	# For minikraft, add serial console if not in nographic mode
+	# Minikraft doesn't use -append, so we add serial console directly
+	cmd.extend(['-serial', 'stdio'])
+if '--kvm' in sys.argv:
+	## faster
+	cmd.append('-enable-kvm')
+
+import time
+
+# ============================================================================
+# Unikraft Support Functions
+# ============================================================================
+
+def check_kraft_installed():
+	"""Check if kraft tool is installed"""
+	kraft_path = shutil.which('kraft')
+	if kraft_path:
+		print(f"Found kraft at: {kraft_path}")
+		return kraft_path
+	else:
+		print("Warning: kraft tool not found. Install it with:")
+		print("  pip3 install kraftkit")
+		print("  Or: go install github.com/unikraft/kraftkit/cmd/kraft@latest")
+		return None
+
+def setup_unikraft_app(app_name='helloworld', app_path=None):
+	"""Initialize or use existing Unikraft application"""
+	if app_path is None:
+		app_path = f'./unikraft-{app_name}'
+	
+	if not os.path.isdir(app_path):
+		print(f"Creating Unikraft application: {app_name}")
+		kraft_path = check_kraft_installed()
+		if not kraft_path:
+			print("Error: kraft tool required for Unikraft")
+			return None
+		
+		# Initialize new Unikraft application
+		cmd = [kraft_path, 'init', app_path, '--template', app_name]
+		print(f"Running: {' '.join(cmd)}")
+		subprocess.check_call(cmd, cwd=os.path.dirname(app_path) or '.')
+	else:
+		print(f"Using existing Unikraft application: {app_path}")
+	
+	return app_path
+
+def build_unikraft(app_path, target='qemu/x86_64'):
+	"""Build Unikraft application"""
+	kraft_path = check_kraft_installed()
+	if not kraft_path:
+		print("Error: kraft tool required for Unikraft")
+		return None
+	
+	print(f"Building Unikraft application: {app_path}")
+	cmd = [kraft_path, 'build', '--target', target]
+	print(f"Running: {' '.join(cmd)}")
+	subprocess.check_call(cmd, cwd=app_path)
+	
+	# Find the built image
+	# Unikraft typically builds to: .unikraft/build/<app>-qemu-x86_64
+	build_dir = os.path.join(app_path, '.unikraft', 'build')
+	if os.path.isdir(build_dir):
+		# Look for the kernel image
+		for root, dirs, files in os.walk(build_dir):
+			for f in files:
+				if f.endswith('.img') or f == 'kernel' or 'qemu' in f.lower():
+					img_path = os.path.join(root, f)
+					if os.path.isfile(img_path):
+						print(f"Found Unikraft image: {img_path}")
+						return img_path
+	
+	# Alternative: use kraft run to find the image
+	print("Warning: Could not auto-detect image path, will use kraft run")
+	return None
+
+def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld', 
+                     memory='512M', kvm=True, nographic=False, network=True):
+	"""Run Unikraft application in QEMU"""
+	kraft_path = check_kraft_installed()
+	if not kraft_path:
+		print("Error: kraft tool required for Unikraft")
+		return
+	
+	if app_path is None:
+		app_path = f'./unikraft-{app_name}'
+	
+	# Build if image not provided
+	if image_path is None or not os.path.isfile(image_path):
+		print("Building Unikraft application first...")
+		image_path = build_unikraft(app_path)
+	
+	# Use kraft run if we have the app path
+	if os.path.isdir(app_path):
+		cmd = [kraft_path, 'run']
+		
+		if memory:
+			cmd.extend(['--memory', memory])
+		
+		if kvm and os.path.exists('/dev/kvm'):
+			cmd.append('--accel')
+			cmd.append('kvm')
+		
+		if nographic:
+			cmd.append('--nographic')
+		
+		if not network:
+			cmd.append('--no-network')
+		
+		print("=" * 50)
+		print("Starting Unikraft in QEMU")
+		print("=" * 50)
+		print(f"Running: {' '.join(cmd)}")
+		print("Press Ctrl+A then X to exit QEMU\n")
+		
+		subprocess.check_call(cmd, cwd=app_path)
+	else:
+		# Manual QEMU command if we have image path
+		if not image_path or not os.path.isfile(image_path):
+			print("Error: No Unikraft image found")
+			return
+		
+		cmd = ['qemu-system-x86_64', '-kernel', image_path, '-m', memory]
+		
+		if kvm and os.path.exists('/dev/kvm'):
+			cmd.extend(['-enable-kvm', '-cpu', 'host'])
+		
+		if nographic:
+			cmd.append('-nographic')
+		else:
+			cmd.extend(['-serial', 'stdio'])
+		
+		if network:
+			cmd.extend(['-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0'])
+		
+		print("=" * 50)
+		print("Starting Unikraft in QEMU")
+		print("=" * 50)
+		print(f"Running: {' '.join(cmd)}")
+		print("Press Ctrl+A then X to exit QEMU\n")
+		
+		subprocess.check_call(cmd)
+
+# ============================================================================
+# Main execution
+# ============================================================================
+
+#open('/tmp/root.cpio.gz', 'wb')
+if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv:
+	# Unikraft mode
+	app_name = 'helloworld'
+	app_path = None
+	memory = '512M'
+	kvm = '--no-kvm' not in sys.argv
+	nographic = '--nographic' in sys.argv
+	network = '--no-network' not in sys.argv
+	
+	# Parse app name if provided
+	for i, arg in enumerate(sys.argv):
+		if arg == '--app' and i + 1 < len(sys.argv):
+			app_name = sys.argv[i + 1]
+		elif arg == '--app-path' and i + 1 < len(sys.argv):
+			app_path = sys.argv[i + 1]
+		elif arg == '--memory' and i + 1 < len(sys.argv):
+			memory = sys.argv[i + 1]
+	
+	if '--setup-unikraft' in sys.argv:
+		app_path = setup_unikraft_app(app_name, app_path)
+		if app_path:
+			print(f"Unikraft application ready at: {app_path}")
+		sys.exit(0)
+	
+	if '--build-unikraft' in sys.argv:
+		if app_path is None:
+			app_path = f'./unikraft-{app_name}'
+		image_path = build_unikraft(app_path)
+		if image_path:
+			print(f"Build complete! Image: {image_path}")
+		sys.exit(0)
+	
+	# Run Unikraft
+	run_unikraft_qemu(app_path=app_path, app_name=app_name, memory=memory,
+	                  kvm=kvm, nographic=nographic, network=network)
+	sys.exit(0)
+
+if '--run' in sys.argv:
+	# Check if a test script is provided (starts with @)
+	test_script = None
+	test_script_args = []
+	run_idx = sys.argv.index('--run')
+	
+	# Look for @ prefixed arguments after --run
+	for i in range(run_idx + 1, len(sys.argv)):
+		arg = sys.argv[i]
+		if arg.startswith('@'):
+			# Test script found
+			test_script = arg[1:]  # Remove @ prefix
+			# Collect remaining arguments for the test script
+			test_script_args = sys.argv[i + 1:]
+			break
+		elif arg.startswith('-'):
+			# Skip flags that belong to mklinux.py (like --kvm, --nographic)
+			continue
+	
+	# If test script provided, run QEMU in background
+	if test_script:
+		# Resolve test script path
+		if not os.path.isabs(test_script):
+			# If relative path, resolve relative to current working directory
+			test_script = os.path.abspath(test_script)
+		
+		if not os.path.isfile(test_script):
+			print(f"Error: Test script not found: {test_script}")
+			sys.exit(1)
+		
+		print("=" * 50)
+		print("Starting QEMU (background)")
+		print("=" * 50)
+		print("Command:", ' '.join(cmd))
+		if use_minikraft:
+			print(f"\nNote: Minikraft echo server listens on port {guest_port}")
+		if use_tap:
+			print("      TAP networking enabled")
+			print(f"      TAP interface: {tap_interface}")
+			print(f"      Guest IP: 192.168.100.2")
+			# Verify TAP is actually in the command
+			cmd_str = ' '.join(cmd)
+			if 'tap,id=mynet0' in cmd_str:
+				print("      ✓ TAP netdev confirmed in QEMU command")
+				# Extract the TAP netdev line for verification
+				for i, arg in enumerate(cmd):
+					if arg == '-netdev' and i + 1 < len(cmd):
+						print(f"      TAP config: {cmd[i+1]}")
+			else:
+				print("      ⚠ WARNING: TAP netdev not found in QEMU command!")
+				print(f"      Command: {cmd_str}")
+		else:
+			print("      User-mode networking is enabled")
+			print(f"      UDP port forwarding: host:{guest_port} -> guest:{guest_port}")
+		print("=" * 50)
+		print()
+		
+		# For minikraft with -nographic, we need to explicitly configure serial console
+		# Remove any existing serial configuration
+		if '-serial' in cmd:
+			serial_idx = cmd.index('-serial')
+			if serial_idx + 1 < len(cmd):
+				cmd.pop(serial_idx)  # Remove '-serial'
+				cmd.pop(serial_idx)  # Remove the argument
+		
+		if '-nographic' not in cmd and '--nographic' not in sys.argv:
+			cmd.append('-nographic')
+		
+		# Configure serial console to write to a file
+		# Since QEMU runs with sudo, we need to create the file with sudo first
+		if use_minikraft:
+			serial_log = '/tmp/qemu_serial.log'
+		else:
+			serial_log = '/tmp/qemu_stdout.log'
+		
+		# Create the log file with sudo so QEMU (running as root) can write to it
+		try:
+			# Remove old file
+			if os.path.exists(serial_log):
+				subprocess.run(['sudo', 'rm', '-f', serial_log], check=False)
+			# Create file with sudo
+			subprocess.run(['sudo', 'touch', serial_log], check=True)
+			# Make it readable by user
+			subprocess.run(['sudo', 'chmod', '644', serial_log], check=True)
+			# Use -serial file: instead of chardev to avoid permission issues
+			cmd.extend(['-serial', f'file:{serial_log}'])
+		except Exception as e:
+			print(f"Warning: Could not create serial log file: {e}")
+			# Fall back to stdout (but this may conflict with our redirection)
+			cmd.extend(['-serial', 'stdio'])
+		
+		# Start QEMU in background
+		# Set up log files
+		if use_minikraft:
+			# For minikraft, serial output goes to the file we configured with -serial file:
+			qemu_stdout_log = '/tmp/qemu_serial.log'
+		else:
+			# For Linux, serial output also goes to file
+			qemu_stdout_log = '/tmp/qemu_stdout.log'
+		qemu_stderr_log = '/tmp/qemu_stderr.log'
+		
+		# Clear old log files (except serial log which we just created with sudo)
+		for log_file in [qemu_stderr_log]:
+			if os.path.exists(log_file):
+				try:
+					os.remove(log_file)
+				except:
+					pass
+		
+		# QEMU writes directly to the serial log file via -serial file:
+		# So we don't need to open it for writing - QEMU handles it
+		stdout_file = None
+		stderr_file = open(qemu_stderr_log, 'w')
+		
+		# Print the actual command being run for debugging
+		print(f"DEBUG: Starting QEMU with command:")
+		print(f"  {' '.join(cmd)}")
+		print(f"DEBUG: Log files: {qemu_stdout_log}, {qemu_stdout_log}")
+		
+		# Check if sudo is needed and if passwordless sudo is configured
+		if use_sudo and 'sudo' in cmd[0]:
+			# Test if passwordless sudo works
+			test_sudo = subprocess.run(['sudo', '-n', 'true'], 
+			                          capture_output=True, check=False)
+			if test_sudo.returncode != 0:
+				print("⚠ ERROR: Passwordless sudo is required for TAP networking!")
+				print("   QEMU needs sudo to access the TAP interface, but sudo is asking for a password.")
+				print("   Solutions:")
+				print("   1. Configure passwordless sudo:")
+				print("      sudo visudo")
+				print("      Add line: your_username ALL=(ALL) NOPASSWD: /usr/bin/qemu-system-x86_64")
+				print("   2. Or run the script with sudo (but this may cause other permission issues)")
+				print("   3. Or use user-mode networking instead (remove --tap option)")
+				if stdout_file:
+					stdout_file.close()
+				stderr_file.close()
+				sys.exit(1)
+		
+		try:
+			# For minikraft, stdout goes to chardev file, so pass None
+			proc = subprocess.Popen(cmd, stdout=stdout_file, stderr=stderr_file)
+		except Exception as e:
+			if stdout_file:
+				stdout_file.close()
+			stderr_file.close()
+			print(f"ERROR: Failed to start QEMU: {e}")
+			sys.exit(1)
+		
+		def cleanup_qemu():
+			"""Terminate QEMU process"""
+			if stdout_file:
+				stdout_file.close()
+			stderr_file.close()
+			print("\nTerminating QEMU...")
+			if proc.poll() is None:
+				proc.terminate()
+				try:
+					proc.wait(timeout=5)
+				except subprocess.TimeoutExpired:
+					print("QEMU didn't terminate gracefully, killing...")
+					proc.kill()
+					proc.wait()
+		
+		def signal_handler(sig, frame):
+			"""Handle Ctrl+C by terminating QEMU and exiting"""
+			cleanup_qemu()
+			sys.exit(0)
+		
+		signal.signal(signal.SIGINT, signal_handler)
+		signal.signal(signal.SIGTERM, signal_handler)
+		
+		# Check immediately if QEMU started successfully
+		time.sleep(1)
+		
+		# Flush log files to ensure we can read them
+		try:
+			if stdout_file:
+				stdout_file.flush()
+			stderr_file.flush()
+		except:
+			pass
+		
+		# Check if QEMU process is running
+		if proc.poll() is not None:
+			# QEMU exited immediately - read log files to see why
+			if stdout_file:
+				stdout_file.close()
+			stderr_file.close()
+			stdout_output = ""
+			stderr_output = ""
+			try:
+				with open(qemu_stdout_log, 'r') as f:
+					stdout_output = f.read()
+				with open(qemu_stderr_log, 'r') as f:
+					stderr_output = f.read()
+			except:
+				pass
+			print("Error: QEMU exited immediately!")
+			if stdout_output:
+				print("QEMU stdout (console) output:")
+				print(stdout_output)
+			if stderr_output:
+				print("QEMU stderr output:")
+				print(stderr_output)
+			if not stdout_output and not stderr_output:
+				print("No output captured. Exit code:", proc.returncode)
+			print("\nTroubleshooting:")
+			if use_minikraft:
+				print("1. Check if minikraft image exists: minikraft/build/minikraft.img")
+			else:
+				print("1. Check if kernel and initrd exist")
+			print("2. Verify sudo permissions (passwordless sudo may be required)")
+			if use_tap:
+				print(f"3. Check TAP interface permissions: ls -l /dev/net/tun")
+				print(f"4. Verify TAP interface exists: ip link show {tap_interface}")
+				print(f"5. Try: sudo chmod 666 /dev/net/tun (if using /dev/net/tun)")
+			print("6. Try running QEMU manually: " + ' '.join(cmd))
+			sys.exit(1)
+		
+		# Wait for QEMU to boot (give it a few seconds)
+		# The echo server starts as /init, so it should be ready once kernel boots
+		# Minikraft may need more time to initialize networking
+		wait_time = 10 if use_minikraft else 8
+		print(f"Waiting for QEMU to boot and echo server to start...")
+		if use_minikraft:
+			print("      (Minikraft may need extra time to initialize networking)")
+		
+		# Check if QEMU is actually running
+		if proc.poll() is not None:
+			print(f"⚠ ERROR: QEMU process exited! Exit code: {proc.returncode}")
+			# Read error logs
+			try:
+				stdout_file.flush()
+				stderr_file.flush()
+				with open(qemu_stderr_log, 'r') as f:
+					errors = f.read()
+				if errors:
+					print("QEMU stderr:")
+					print(errors)
+			except:
+				pass
+			sys.exit(1)
+		
+		# Check TAP carrier status after QEMU starts (for TAP networking)
+		if use_tap:
+			time.sleep(3)  # Give QEMU more time to connect
+			try:
+				check_tap_cmd = ['ip', 'link', 'show', tap_interface]
+				tap_result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
+				
+				# Check if QEMU is actually running first
+				if proc.poll() is not None:
+					print(f"⚠ ERROR: QEMU process exited! Exit code: {proc.returncode}")
+					# Error handling continues below
+				else:
+					# QEMU is running - check TAP status
+					if 'NO-CARRIER' in tap_result.stdout:
+						# NO-CARRIER on TAP interfaces is often normal and doesn't prevent functionality
+						# TAP interfaces don't have a physical carrier signal like real network interfaces
+						# What matters is that QEMU can read/write to the interface
+						print(f"NOTE: TAP interface '{tap_interface}' shows NO-CARRIER (this is normal for TAP interfaces)")
+						print(f"      TAP interfaces don't have a physical carrier signal")
+						print(f"      As long as QEMU is running, networking should work")
+					elif 'state DOWN' in tap_result.stdout:
+						# Interface is DOWN - this is more concerning
+						print(f"⚠ WARNING: TAP interface '{tap_interface}' is DOWN")
+						print(f"           Trying to bring it up...")
+						subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'up'], check=False)
+						time.sleep(1)
+						# Recheck
+						tap_result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
+						if 'state UP' in tap_result.stdout:
+							print(f"           ✓ Interface is now UP")
+						else:
+							print(f"           ⚠ Still DOWN - but QEMU may still work")
+					elif 'state UP' in tap_result.stdout:
+						if 'NO-CARRIER' not in tap_result.stdout:
+							print(f"✓ TAP interface '{tap_interface}' is UP with carrier")
+						else:
+							print(f"✓ TAP interface '{tap_interface}' is UP (NO-CARRIER is normal for TAP)")
+					
+					# Check for actual QEMU errors (more important than carrier status)
+					try:
+						with open(qemu_stderr_log, 'r') as f:
+							errors = f.read()
+						if errors and ('tap' in errors.lower() or 'permission' in errors.lower() or 'tun' in errors.lower() or 'denied' in errors.lower()):
+							print(f"⚠ QEMU errors related to TAP:")
+							for line in errors.split('\n'):
+								if 'tap' in line.lower() or 'permission' in line.lower() or 'tun' in line.lower() or 'denied' in line.lower():
+									print(f"   {line}")
+							print(f"   If you see permission errors, try: sudo chmod 666 /dev/net/tun")
+					except:
+						pass
+			except Exception as e:
+				# If we can't check, that's okay - just continue
+				print(f"NOTE: Could not check TAP interface status: {e}")
+				print(f"      Continuing anyway - QEMU is running")
+		
+		for i in range(wait_time):
+			time.sleep(1)
+			if proc.poll() is not None:
+				# QEMU exited during boot - read log files
+				stdout_file.close()
+				stderr_file.close()
+				stdout_output = ""
+				stderr_output = ""
+				try:
+					with open(qemu_stdout_log, 'r') as f:
+						stdout_output = f.read()
+					with open(qemu_stderr_log, 'r') as f:
+						stderr_output = f.read()
+				except:
+					pass
+				print(f"\nError: QEMU exited after {i+1} seconds!")
+				if stdout_output:
+					print("QEMU console output:")
+					print(stdout_output[-1000:])  # Last 1000 chars
+				if stderr_output:
+					print("QEMU error output:")
+					print(stderr_output[-1000:])  # Last 1000 chars
+				sys.exit(1)
+		
+		# Check console output to see if minikraft started successfully
+		if use_minikraft:
+			# Flush log files to ensure we have latest output
+			try:
+				if stdout_file:
+					stdout_file.flush()
+				stderr_file.flush()
+			except:
+				pass
+			
+			# Check for QEMU errors first
+			try:
+				with open(qemu_stderr_log, 'r') as f:
+					qemu_errors = f.read()
+				if qemu_errors:
+					print("QEMU stderr output:")
+					print(qemu_errors[-500:])  # Last 500 chars
+					if 'tap' in qemu_errors.lower() or 'permission' in qemu_errors.lower() or 'denied' in qemu_errors.lower():
+						print("\n⚠ QEMU error suggests TAP interface access problem")
+						print("   Try: sudo chmod 666 /dev/net/tun")
+						print("   Or ensure QEMU is running with proper permissions")
+			except:
+				pass
+			
+			try:
+				with open(qemu_stdout_log, 'r') as f:
+					console_output = f.read()
+				# For minikraft, console output is in qemu_stdout_log
+				
+				if "Echo Server running on port" in console_output:
+					print("✓ Minikraft echo server is running!")
+					
+					# Extract MAC address from console output (try multiple methods)
+					mac_addr = None
+					lines = console_output.split('\n')
+					
+					# Method 1: Look for MAC before "IMPORTANT: QEMU/TAP" line
+					for i, line in enumerate(lines):
+						if "IMPORTANT: QEMU/TAP" in line and i > 0:
+							mac_line = lines[i-1].strip()
+							if ':' in mac_line and len(mac_line) == 17:
+								mac_addr = mac_line
+								break
+					
+					# Method 2: Search for MAC address pattern anywhere (xx:xx:xx:xx:xx:xx)
+					if not mac_addr:
+						import re
+						for line in lines:
+							mac_match = re.search(r'\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b', line, re.IGNORECASE)
+							if mac_match:
+								potential_mac = mac_match.group(0)
+								# QEMU MAC addresses typically start with 52:54:00
+								if potential_mac.startswith('52:54:00') or ':' in potential_mac:
+									mac_addr = potential_mac
+									break
+					
+					# Method 3: Try to get MAC from QEMU's network device info or console output
+					if not mac_addr:
+						try:
+							import re
+							# Search console output more thoroughly for any MAC address
+							# Look for any MAC address pattern in the console
+							all_macs = re.findall(r'\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b', console_output, re.IGNORECASE)
+							print(f"  Found {len(all_macs)} potential MAC addresses in console output")
+							for potential_mac in all_macs:
+								# QEMU MACs typically start with 52:54:00
+								if potential_mac.startswith('52:54:00'):
+									mac_addr = potential_mac
+									print(f"  Using MAC: {mac_addr} (starts with 52:54:00)")
+									break
+							# If no 52:54:00 MAC found, use the first one we found
+							if not mac_addr and all_macs:
+								mac_addr = all_macs[0]
+								print(f"  Using first MAC found: {mac_addr}")
+						except Exception as e:
+							print(f"  Could not search for MAC: {e}")
+					
+					if mac_addr:
+						print(f"  Guest MAC address: {mac_addr}")
+						# Try to automatically add ARP entry
+						print("  Attempting to add ARP entry automatically...")
+						try:
+							# Remove any existing entry first (including FAILED/INCOMPLETE ones)
+							subprocess.run(['sudo', 'ip', 'neigh', 'del', '192.168.100.2', 'dev', tap_interface], 
+							              capture_output=True, check=False)
+							time.sleep(0.5)  # Small delay
+							# Add new entry
+							result = subprocess.run(['sudo', 'ip', 'neigh', 'add', '192.168.100.2', 
+							                        'lladdr', mac_addr, 'dev', tap_interface],
+							                       capture_output=True, text=True, check=False)
+							if result.returncode == 0:
+								print(f"  ✓ ARP entry added successfully")
+								print(f"  You should now be able to ping 192.168.100.2")
+								# Verify it was added
+								time.sleep(0.5)
+								verify_arp = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+								                          capture_output=True, text=True, check=False)
+								if '192.168.100.2' in verify_arp.stdout:
+									for line in verify_arp.stdout.split('\n'):
+										if '192.168.100.2' in line:
+											print(f"  Verified ARP entry: {line.strip()}")
+											break
+							else:
+								print(f"  ⚠ Failed to add ARP entry automatically: {result.stderr.strip()}")
+								print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
+						except Exception as e:
+							print(f"  ⚠ Could not add ARP entry automatically: {e}")
+							print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
+					else:
+						print("  ⚠ Could not extract MAC address from console output")
+						print("    Using default MAC from QEMU configuration: 52:54:00:12:34:56")
+						mac_addr = "52:54:00:12:34:56"  # Use the MAC we set in QEMU command
+						print("  Attempting to add ARP entry with default MAC...")
+						try:
+							# Remove any existing entry first
+							subprocess.run(['sudo', 'ip', 'neigh', 'del', '192.168.100.2', 'dev', tap_interface], 
+							              capture_output=True, check=False)
+							time.sleep(0.5)
+							# Add new entry
+							result = subprocess.run(['sudo', 'ip', 'neigh', 'add', '192.168.100.2', 
+							                        'lladdr', mac_addr, 'dev', tap_interface],
+							                       capture_output=True, text=True, check=False)
+							if result.returncode == 0:
+								print(f"  ✓ ARP entry added with default MAC")
+							else:
+								print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
+						except Exception as e:
+							print(f"  ⚠ Could not add ARP entry: {e}")
+					
+					# Check for ARP activity
+					arp_messages = [line for line in lines if '[ARP]' in line]
+					if arp_messages:
+						print(f"  ARP handler is active ({len(arp_messages)} ARP messages seen)")
+						# Show recent ARP messages
+						for msg in arp_messages[-3:]:
+							if msg.strip():
+								print(f"    {msg.strip()}")
+					else:
+						print("  ⚠ No ARP activity seen - ARP requests may not be reaching minikraft")
+						if mac_addr:
+							print("    But ARP entry has been added, so packets should work now")
+						else:
+							print("    Try manually adding ARP entry (see above)")
+					
+					print(f"\n  Full console output: /tmp/qemu_stdout.log")
+					print("  To debug networking issues:")
+					print("    1. Check ARP table: ip neigh show dev tap0")
+					print("    2. Monitor ARP: sudo tcpdump -i tap0 -n 'arp'")
+					print("    3. Check if ARP requests are sent: sudo tcpdump -i tap0 -n 'arp' & ping -c 1 192.168.100.2")
+				elif "ERROR" in console_output or "Failed" in console_output:
+					print("⚠ Minikraft may have errors. Recent console output:")
+					# Show last few lines
+					lines = console_output.split('\n')
+					for line in lines[-15:]:
+						if line.strip():
+							print(f"  {line}")
+					print(f"\n  Full console output: /tmp/qemu_stdout.log")
+				elif len(console_output.strip()) == 0:
+					print("⚠ No console output from minikraft - it may not have booted")
+					print("  Check if minikraft image exists and is valid")
+				else:
+					print("⚠ Could not confirm minikraft echo server started.")
+					print("  Recent console output:")
+					lines = console_output.split('\n')
+					for line in lines[-10:]:
+						if line.strip():
+							print(f"  {line}")
+					print(f"  Full console output: /tmp/qemu_stdout.log")
+			except Exception as e:
+				print(f"⚠ Could not read console output: {e}")
+		
+		# Keep log files open until cleanup
+		
+		# For TAP networking, check ARP table and guest console output
+		if use_tap:
+			# Check Linux guest console output for network setup status
+			if not use_minikraft:
+				print("Checking Linux guest console output for network setup...")
+				try:
+					with open(qemu_stdout_log, 'r') as f:
+						console_output = f.read()
+					
+					# Look for network setup messages (may be mixed with kernel messages)
+					import re
+					network_configured = False
+					if "Setting up network interface" in console_output or "Found network interface" in console_output:
+						if "Configured" in console_output and "192.168.100.2" in console_output:
+							print("✓ Guest network interface configured successfully")
+							network_configured = True
+							# Extract interface name if possible
+							match = re.search(r'Configured (\w+) with IP 192\.168\.100\.2', console_output)
+							if match:
+								print(f"  Interface: {match.group(1)}")
+						elif "WARNING" in console_output or "ERROR" in console_output:
+							# Check for network-related errors
+							lines = console_output.split('\n')
+							network_errors = [line for line in lines if ('WARNING' in line or 'ERROR' in line) and 
+							                  ('network' in line.lower() or 'interface' in line.lower() or 'Failed to configure' in line)]
+							if network_errors:
+								print("⚠ Network setup warnings/errors in guest:")
+								for line in network_errors[-3:]:  # Show last 3 errors
+									if line.strip():
+										print(f"  {line}")
+					
+					# Check if echo server started (look for any echo server messages, even if mixed with kernel output)
+					echo_server_running = False
+					if "UDP Echo Server" in console_output or "Listening on" in console_output or "Echo server" in console_output.lower():
+						print("✓ Echo server is running in guest")
+						echo_server_running = True
+					elif "Executing /echo_server" in console_output or "Starting echo server" in console_output:
+						# Echo server is starting
+						print("✓ Echo server is starting in guest")
+						echo_server_running = True
+					
+					if not echo_server_running:
+						# Try to find echo server messages even if mixed with kernel output
+						lines = console_output.split('\n')
+						for line in lines:
+							if 'echo' in line.lower() and ('server' in line.lower() or 'listening' in line.lower() or 'binding' in line.lower()):
+								print(f"✓ Found echo server message: {line.strip()}")
+								echo_server_running = True
+								break
+					
+					if not echo_server_running:
+						print("⚠ Could not confirm echo server started in guest console")
+						print("  (This is OK if network is configured - server may be running)")
+					
+					# Try to extract MAC address from guest if network was configured
+					if "Configured" in console_output and "192.168.100.2" in console_output:
+						# Try to get MAC address - we can read it from /sys/class/net/ethX/address in guest
+						# But that requires /sys to be mounted. Instead, let's try to get it from QEMU
+						# or use a workaround: try common QEMU MAC patterns
+						print("  Attempting to resolve ARP with manual MAC entry...")
+						# QEMU virtio-net typically uses MAC starting with 52:54:00
+						# We can try to get it from the TAP interface or use a default
+						try:
+							# Try to get MAC from TAP interface peer (if available)
+							result = subprocess.run(['ip', 'link', 'show', tap_interface], 
+							                       capture_output=True, text=True, check=False)
+							# Look for MAC in output
+							import re
+							mac_match = re.search(r'link/ether ([0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2})', result.stdout, re.IGNORECASE)
+							if mac_match:
+								# This is the TAP interface MAC, not the guest MAC
+								# For TAP, the guest MAC might be different
+								# Let's try to ping and see if ARP resolves, or use a workaround
+								pass
+						except:
+							pass
+				except Exception as e:
+					print(f"⚠ Could not read guest console output: {e}")
+			
+			# Check ARP table for both minikraft and Linux
+			print("Checking ARP table for guest...")
+			arp_resolved = False
+			try:
+				arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+				                          capture_output=True, text=True, check=False)
+				if '192.168.100.2' in arp_check.stdout:
+					# Check if it's complete (not INCOMPLETE or FAILED)
+					for line in arp_check.stdout.split('\n'):
+						if '192.168.100.2' in line:
+							if 'INCOMPLETE' not in line and 'FAILED' not in line:
+								print("✓ ARP entry found and resolved for 192.168.100.2")
+								print(f"  {line}")
+								arp_resolved = True
+							else:
+								print(f"  ⚠ ARP entry exists but is not resolved: {line}")
+								arp_resolved = False
+							break
+				
+				if not arp_resolved:
+					if use_minikraft:
+						# For minikraft, ARP entry should have been added manually above
+						# But let's verify it's there and try to refresh it
+						print("⚠ ARP entry not resolved for minikraft")
+						print("  Attempting to refresh ARP entry...")
+					else:
+						print("⚠ No valid ARP entry for 192.168.100.2")
+						print("  Attempting to resolve ARP by sending pings...")
+					
+					# Try multiple pings to trigger ARP resolution
+					for ping_attempt in range(3):
+						try:
+							ping_result = subprocess.run(['ping', '-c', '1', '-W', '2', '192.168.100.2'], 
+							                            capture_output=True, text=True, timeout=5, check=False)
+							time.sleep(1)  # Wait for ARP to update
+							# Check ARP table again
+							arp_check2 = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+							                           capture_output=True, text=True, check=False)
+							if '192.168.100.2' in arp_check2.stdout:
+								# Check if it's complete
+								for line in arp_check2.stdout.split('\n'):
+									if '192.168.100.2' in line:
+										if 'INCOMPLETE' not in line and 'FAILED' not in line:
+											print(f"  ✓ ARP resolved after ping attempt {ping_attempt + 1}")
+											print(f"    {line}")
+											arp_resolved = True
+											break
+								if arp_resolved:
+									break
+						except:
+							pass
+					
+					if not arp_resolved:
+						print("  ⚠ ARP still not resolved after multiple attempts")
+						if use_minikraft:
+							print("     For minikraft, ensure ARP entry was added manually (check output above)")
+						print("     Waiting additional time for network to stabilize...")
+						time.sleep(2)  # Give more time
+			except:
+				pass
+			
+			# Add extra delay to ensure echo server is ready and network is stable
+			print("Waiting for echo server to be ready and network to stabilize...")
+			# Wait longer to ensure:
+			# 1. Echo server has started and is listening
+			# 2. ARP is fully resolved
+			# 3. Network stack is ready
+			
+			# For minikraft, wait longer and verify echo server is running
+			if use_minikraft:
+				# Check if echo server is running
+				echo_server_running = False
+				network_device_started = False
+				for wait_check in range(10):  # Wait up to 10 seconds
+					try:
+						with open(qemu_stdout_log, 'r') as f:
+							console_output = f.read()
+						
+						# Check if network device started
+						if "Network device started successfully" in console_output:
+							network_device_started = True
+						
+						# Check if echo server is running
+						if "Echo Server running on port" in console_output or "Echo server" in console_output.lower():
+							echo_server_running = True
+							if network_device_started:
+								print("  ✓ Minikraft network device and echo server confirmed running")
+							else:
+								print("  ✓ Minikraft echo server confirmed running (network device status unknown)")
+							break
+					except:
+						pass
+					time.sleep(1)
+				
+				if not echo_server_running:
+					print("  ⚠ Could not confirm echo server is running, but continuing...")
+				if not network_device_started:
+					print("  ⚠ Could not confirm network device started, but continuing...")
+				
+				# Additional wait for minikraft network stack and virtio-net to be fully ready
+				print("  Waiting for minikraft network stack and virtio-net device to be ready...")
+				time.sleep(5)  # Extra time for minikraft - virtio-net needs time to initialize
+				
+				# Verify virtio-net is receiving packets by checking for any RX activity
+				print("  Checking if virtio-net device is receiving packets...")
+				try:
+					with open(qemu_stdout_log, 'r') as f:
+						console_output = f.read()
+					# Look for any indication that packets are being processed
+					if "uk_netdev_rx_one" in console_output:
+						# Check if we see any successful packet receives (NOT NULL)
+						if "pkt=NOT_NULL" in console_output:
+							print("  ✓ Virtio-net device has received packets")
+						else:
+							print("  ⚠ Virtio-net device is polling but not receiving packets (pkt=NULL)")
+							print("     This suggests packets aren't reaching minikraft from QEMU")
+							print("     Attempting to 'wake up' virtio-net by sending a test packet...")
+							# Try sending a packet to trigger QEMU's packet forwarding
+							try:
+								wake_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+								wake_sock.settimeout(0.1)
+								wake_sock.sendto(b'WAKE_UP_TEST', ('192.168.100.2', guest_port))
+								wake_sock.close()
+								time.sleep(1)  # Give minikraft time to process
+								# Check console again
+								with open(qemu_stdout_log, 'r') as f:
+									console_output2 = f.read()
+								if "pkt=NOT_NULL" in console_output2:
+									print("  ✓ Virtio-net device received wake-up packet!")
+								else:
+									print("  ⚠ Still not receiving packets after wake-up")
+									print("     This is a known issue with minikraft + QEMU virtio-net")
+									print("     Possible solutions:")
+									print("     1. Restart QEMU (virtio-net may need reinitialization)")
+									print("     2. Check QEMU version (older versions may have virtio-net bugs)")
+									print("     3. Try using user-mode networking instead of TAP")
+							except:
+								pass
+				except:
+					pass
+			else:
+				time.sleep(2)  # Initial delay for Linux
+			
+			# Test if echo server is actually responding (for both Linux and minikraft)
+			print("Testing echo server connectivity...")
+			print(f"  Sending test packets to 192.168.100.2:{guest_port}")
+			test_packets_sent = 0
+			test_packets_received = 0
+			for test_attempt in range(5):  # Try more times for minikraft
+				try:
+					test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+					test_sock.settimeout(3.0)  # Longer timeout for minikraft
+					test_msg = b'READY_TEST_' + str(test_attempt).encode()
+					print(f"  Attempt {test_attempt + 1}: Sending {len(test_msg)} bytes...")
+					
+					bytes_sent = test_sock.sendto(test_msg, ('192.168.100.2', guest_port))
+					test_packets_sent += 1
+					print(f"    Sent {bytes_sent} bytes to 192.168.100.2:{guest_port}")
+					
+					# Try to receive echo
+					try:
+						data, addr = test_sock.recvfrom(1024)
+						print(f"    Received {len(data)} bytes from {addr}")
+						if data == test_msg:
+							test_packets_received += 1
+							print(f"  ✓ Echo server responded to test packet {test_attempt + 1}")
+							break
+						else:
+							print(f"    ⚠ Echo mismatch: sent {len(test_msg)} bytes, received {len(data)} bytes")
+					except socket.timeout:
+						print(f"    ⚠ Timeout waiting for echo (attempt {test_attempt + 1})")
+						if use_minikraft:
+							# For minikraft, check if packets are being received
+							print(f"    Checking if minikraft received the packet...")
+							try:
+								# Read console output after sending packet
+								time.sleep(0.5)  # Give minikraft time to process
+								with open(qemu_stdout_log, 'r') as f:
+									console_output = f.read()
+								# Look for any indication minikraft received a packet
+								lines = console_output.split('\n')
+								recent_lines = lines[-20:]  # Check last 20 lines
+								packet_activity = [line for line in recent_lines if 
+								                  'Echoed' in line or 'received' in line.lower() or 
+								                  'packet' in line.lower() or 'UDP' in line]
+								if packet_activity:
+									print(f"    ✓ Minikraft console shows packet activity:")
+									for line in packet_activity[-3:]:
+										if line.strip():
+											print(f"      {line.strip()}")
+								else:
+									print(f"    ⚠ No packet activity in minikraft console")
+									print(f"      This suggests packets are not reaching minikraft")
+									print(f"      Check:")
+									print(f"      1. ARP entry is correct: ip neigh show dev {tap_interface}")
+									print(f"      2. Routing is correct: ip route get 192.168.100.2")
+									print(f"      3. TAP interface is up: ip link show {tap_interface}")
+							except Exception as e:
+								print(f"    Could not check console: {e}")
+					except Exception as e:
+						print(f"    ⚠ Error receiving echo: {e}")
+					
+					test_sock.close()
+					time.sleep(1.0)  # Longer delay between test attempts for minikraft
+				except Exception as e:
+					print(f"    ⚠ Error sending test packet: {e}")
+					pass
+			
+			if test_packets_received > 0:
+				print(f"✓ Echo server is ready and responding ({test_packets_received}/{test_packets_sent} test packets)")
+			else:
+				print("⚠ Echo server did not respond to test packets")
+				if use_minikraft:
+					print("  For minikraft, troubleshooting:")
+					print("    1. Check if ARP entry was added (see output above)")
+					# Check ARP table
+					try:
+						arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+						                          capture_output=True, text=True, check=False)
+						if '192.168.100.2' in arp_check.stdout:
+							print("    2. ARP entry exists:")
+							for line in arp_check.stdout.split('\n'):
+								if '192.168.100.2' in line:
+									print(f"       {line.strip()}")
+						else:
+							print("    2. ⚠ No ARP entry found - this is the problem!")
+							print("       Try to add manually with MAC from console output")
+					except:
+						pass
+					print("    3. Check echo server is running: cat /tmp/qemu_serial.log | grep -i echo")
+					print("    4. Try manual ping: ping -c 1 192.168.100.2")
+					print("    5. Monitor packets: sudo tcpdump -i tap0 -n 'udp port 8080'")
+					print("    6. Check if packets reach minikraft: watch console output while sending test packet")
+					# Try to verify packets are being sent correctly
+					print("  Verifying packet routing...")
+					try:
+						# Check routing table
+						route_check = subprocess.run(['ip', 'route', 'get', '192.168.100.2'], 
+						                            capture_output=True, text=True, check=False)
+						if '192.168.100.2' in route_check.stdout:
+							print(f"    Routing to 192.168.100.2: {route_check.stdout.strip()}")
+						else:
+							print(f"    ⚠ Could not find route to 192.168.100.2")
+					except:
+						pass
+					# Try one more time with a longer timeout
+					print("  Retrying test packet with longer timeout...")
+					time.sleep(1)
+					try:
+						test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+						test_sock.settimeout(5.0)  # Longer timeout
+						test_msg = b'READY_TEST_RETRY'
+						test_sock.sendto(test_msg, ('192.168.100.2', guest_port))
+						data, addr = test_sock.recvfrom(1024)
+						if data == test_msg:
+							print("  ✓ Echo server responded on retry!")
+							test_packets_received = 1
+						test_sock.close()
+					except:
+						print("  ⚠ Still no response on retry")
+				else:
+					print("  Waiting additional time...")
+				if test_packets_received == 0:
+					time.sleep(2)  # Wait more if not responding
+		
+		# Test connectivity to ensure the port is accessible (only for user-mode)
+		if not use_tap:
+			print(f"Testing UDP port {guest_port} connectivity...")
+			try:
+				test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+				test_sock.settimeout(1.0)
+				# Send a test packet to see if the port is reachable
+				test_sock.sendto(b'TEST', ('127.0.0.1', guest_port))
+				test_sock.close()
+				print("Test packet sent successfully")
+			except Exception as e:
+				print(f"Warning: Could not send test packet: {e}")
+		
+		# Run the test script
+		# For user-mode networking: use 127.0.0.1:port (hostfwd forwards to guest)
+		# For TAP networking: use 192.168.100.2:port (direct guest IP)
+		# Port depends on whether we're using minikraft (8080) or Linux (8023)
+		test_port = str(guest_port)
+		
+		if use_tap:
+			test_host = '192.168.100.2'
+			print("=" * 50)
+			print("Running test script:", test_script)
+			print("Using TAP networking - connecting directly to guest IP")
+			if use_minikraft:
+				print(f"Guest IP: 192.168.100.2:{test_port} (Minikraft echo server)")
+				print("\nTroubleshooting if packets aren't received:")
+				print("1. Verify TAP interface is up: ip link show tap0")
+				print("2. Check routing: ip route | grep 192.168.100")
+				print("3. Test connectivity: ping -c 1 192.168.100.2")
+				print("4. Check QEMU console output for 'Echo Server running on port 8080'")
+				print("5. Monitor TAP interface: sudo tcpdump -i tap0 -n 'udp port 8080'")
+			else:
+				print(f"Guest IP: 192.168.100.2:{test_port} (Linux echo server)")
+			print("=" * 50)
+			print()
+		else:
+			test_host = '127.0.0.1'
+			print("=" * 50)
+			print("Running test script:", test_script)
+			print("Using user-mode networking - hostfwd may have UDP issues")
+			if use_minikraft:
+				print(f"QEMU should be forwarding UDP port {test_port} (host) -> {test_port} (guest)")
+				print(f"Minikraft echo server in guest should be listening on port {test_port}")
+			else:
+				print(f"QEMU should be forwarding UDP port {test_port} (host) -> {test_port} (guest)")
+				print(f"Echo server in guest should be listening on 0.0.0.0:{test_port}")
+			print()
+			print("WARNING: QEMU user-mode networking has known UDP forwarding issues.")
+			print("         If packets aren't received, try using --tap option instead.")
+			print("=" * 50)
+			print()
+		
+		# Check if test script is a C file - compile it if needed
+		test_executable = test_script
+		if test_script.endswith('.c'):
+			# Compile the C file
+			test_executable = test_script[:-2]  # Remove .c extension
+			if not os.path.isfile(test_executable) or os.path.getmtime(test_script) > os.path.getmtime(test_executable):
+				print(f"Compiling {test_script}...")
+				compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra']
+				try:
+					subprocess.check_call(compile_cmd)
+					print(f"Compiled successfully: {test_executable}")
+				except subprocess.CalledProcessError as e:
+					print(f"Error: Failed to compile {test_script}")
+					cleanup_qemu()
+					sys.exit(1)
+			else:
+				print(f"Using existing compiled binary: {test_executable}")
+		
+		# Determine how to run the test
+		if test_script.endswith('.c'):
+			# Run compiled C binary
+			test_cmd = [test_executable, test_host, test_port] + test_script_args
+		else:
+			# Run Python script
+			test_cmd = ['python3', test_script, test_host, test_port] + test_script_args
+		
+		# Debug: Print what we're actually sending to
+		if use_tap and use_minikraft:
+			print(f"DEBUG: Test will send packets to: {test_host}:{test_port}")
+			print(f"DEBUG: Expected in minikraft console: IP src should be 192.168.100.1, dst should be 192.168.100.2")
+			print(f"DEBUG: If you see 10.0.2.2 or 127.0.0.1 in minikraft console, there may be an issue")
+			print(f"DEBUG: Note: Minikraft echoes packets back to the source IP from the received packet")
+			print(f"DEBUG: So if minikraft sees src: 10.0.2.2, the echo will go to 10.0.2.2 (wrong!)")
+			print()
+			# Check TAP interface status one more time (informational only)
+			try:
+				result = subprocess.run(['ip', 'link', 'show', tap_interface], 
+				                       capture_output=True, text=True, check=False)
+				if 'NO-CARRIER' in result.stdout:
+					# NO-CARRIER is normal for TAP interfaces - they don't have physical carrier
+					# The important thing is that QEMU is running and can use the interface
+					if proc.poll() is None:
+						print(f"NOTE: TAP interface '{tap_interface}' shows NO-CARRIER (normal for TAP)")
+						print(f"      QEMU is running - networking should work despite NO-CARRIER")
+					else:
+						print(f"⚠ WARNING: QEMU process is not running!")
+						print(f"   Check QEMU errors: cat /tmp/qemu_stderr.log")
+			except:
+				pass
+		
+		try:
+			test_result = subprocess.call(test_cmd)
+			cleanup_qemu()
+			sys.exit(test_result)
+		except KeyboardInterrupt:
+			signal_handler(None, None)
+		except Exception as e:
+			print(f"Error running test script: {e}")
+			cleanup_qemu()
+			sys.exit(1)
+	else:
+		# No test script - run QEMU normally
+		print("=" * 50)
+		print("Starting QEMU")
+		print("=" * 50)
+		print("Command:", ' '.join(cmd))
+		if '--nographic' not in cmd and '-nographic' not in ' '.join(cmd):
+			print("\nNote: Close the QEMU window or press Ctrl+C here to exit")
+		print("=" * 50)
+		print()
+		t = time.time()
+		
+		# Use Popen instead of check_call so we can handle interrupts properly
+		proc = subprocess.Popen(cmd)
+		
+		def signal_handler(sig, frame):
+			"""Handle Ctrl+C by terminating QEMU"""
+			print("\n\nInterrupted! Terminating QEMU...")
+			proc.terminate()
+			try:
+				proc.wait(timeout=5)
+			except subprocess.TimeoutExpired:
+				print("QEMU didn't terminate gracefully, killing...")
+				proc.kill()
+			sys.exit(0)
+		
+		signal.signal(signal.SIGINT, signal_handler)
+		signal.signal(signal.SIGTERM, signal_handler)
+		
+		# Wait for process to exit
+		try:
+			proc.wait()
+		except KeyboardInterrupt:
+			signal_handler(None, None)
+		
+		t = time.time() - t
+		print('\nQEMU exited. Runtime:', t)
+
+# https://github.com/unikernelLinux/ukl.git
