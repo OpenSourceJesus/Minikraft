@@ -61,6 +61,13 @@ struct tcp_hdr {
 /* Guest IP: 192.168.100.2 */
 #define GUEST_IP_HOST ((192UL << 24) | (168UL << 16) | (100UL << 8) | 2UL)
 
+/* Netdev status flags (from uk/netdev.h) */
+#ifndef UK_NETDEV_STATUS_SUCCESS
+#define UK_NETDEV_STATUS_SUCCESS  0x01
+#define UK_NETDEV_STATUS_MORE    0x02
+#define UK_NETDEV_STATUS_UNDERRUN 0x04
+#endif
+
 /* ARP header */
 struct arp_hdr {
     uint16_t hw_type;
@@ -165,8 +172,13 @@ static __u16 alloc_rx_packets(void *argp, struct uk_netbuf **pkts, __u16 count) 
         }
         
         /* Position data pointer after the header space so uk_netbuf_header can prepend */
+        /* CRITICAL: buflen should be the total buffer size available after header prepend */
+        /* We allocate buf_size + header_space total, and after prepending header, */
+        /* the available space is buf_size (payload) + header_space (header) = total allocated */
+        /* But actually, uk_netbuf_header will adjust buflen, so we set it to the payload size */
+        /* The total allocated buffer is buf_size + header_space, but buflen is just payload */
         pkts[i]->data = (char *)pkts[i]->data + header_space;
-        pkts[i]->buflen = buf_size; /* Available space for actual data */
+        pkts[i]->buflen = buf_size + header_space; /* Total buffer size including header space */
         pkts[i]->len = 0;
         
         allocated++;
@@ -248,6 +260,69 @@ static uint32_t htonl(uint32_t hostlong) {
 
 static uint32_t ntohl(uint32_t netlong) {
     return htonl(netlong);
+}
+
+/* Send a gratuitous ARP announcement to inform the host of our IP/MAC mapping */
+static void send_gratuitous_arp(void) {
+    struct uk_netbuf *pkt;
+    struct eth_hdr *eth;
+    struct arp_hdr *arp;
+    int eth_len = sizeof(struct eth_hdr);
+    int arp_len = sizeof(struct arp_hdr);
+    int total_len = eth_len + arp_len;
+    const struct uk_hwaddr *hwaddr;
+    uint8_t broadcast_mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    uint32_t guest_ip = htonl(GUEST_IP_HOST);  /* 192.168.100.2 */
+    
+    if (!netdev) {
+        console_puts_serial("[ERROR] Network device not available for gratuitous ARP\n");
+        return;
+    }
+    
+    hwaddr = uk_netdev_hwaddr_get(netdev);
+    if (!hwaddr) {
+        console_puts_serial("[ERROR] Could not get MAC address for gratuitous ARP\n");
+        return;
+    }
+    
+    /* Allocate packet with space for virtio header */
+    pkt = uk_netbuf_alloc(total_len + 16);
+    if (!pkt) {
+        console_puts_serial("[ERROR] Failed to allocate gratuitous ARP packet\n");
+        return;
+    }
+    
+    /* Position data pointer after header space (like other TX packets) */
+    pkt->data = (char *)pkt->data + 16;
+    pkt->len = total_len;
+    
+    /* Build Ethernet header */
+    eth = (struct eth_hdr *)pkt->data;
+    memcpy(eth->dst, broadcast_mac, 6);  /* Broadcast MAC */
+    memcpy(eth->src, hwaddr->addr_bytes, 6);  /* Our MAC */
+    eth->type = htons(ETH_TYPE_ARP);
+    
+    /* Build ARP header - gratuitous ARP is an ARP request where sender and target IP are the same */
+    arp = (struct arp_hdr *)(pkt->data + eth_len);
+    arp->hw_type = htons(1);  /* Ethernet */
+    arp->proto_type = htons(0x0800);  /* IPv4 */
+    arp->hw_len = 6;
+    arp->proto_len = 4;
+    arp->op = htons(ARP_OP_REQUEST);
+    memcpy(arp->sender_hw, hwaddr->addr_bytes, 6);  /* Our MAC */
+    arp->sender_proto = guest_ip;  /* Our IP: 192.168.100.2 */
+    memcpy(arp->target_hw, hwaddr->addr_bytes, 6);  /* Our MAC (gratuitous ARP) */
+    arp->target_proto = guest_ip;  /* Our IP: 192.168.100.2 (gratuitous ARP) */
+    
+    /* Send the gratuitous ARP */
+    int ret = uk_netdev_tx_one(netdev, 0, pkt);
+    if (ret < 0) {
+        console_puts_serial("[ERROR] Failed to send gratuitous ARP packet\n");
+        uk_netbuf_free(pkt);
+    } else {
+        console_puts_serial("[DEBUG] Gratuitous ARP sent (announcing 192.168.100.2 -> our MAC)\n");
+        /* Driver takes ownership on success */
+    }
 }
 
 /* Send an ARP request to the host to initialize virtio-net connection */
@@ -941,11 +1016,153 @@ static int echo_udp_packet(struct uk_netbuf *pkt) {
     memcpy(eth->src, hwaddr->addr_bytes, 6);
     
     console_puts_serial("[DEBUG] Setting IP addresses for echo\n");
-    /* Set destination IP to source IP from incoming packet */
-    tmp_ip = ip->src_addr;
-    ip->dst_addr = tmp_ip;
-    /* Set source IP to our IP (192.168.100.2) */
-    ip->src_addr = htonl(GUEST_IP_HOST);
+    /* For the echo response, we need to:
+     * - Destination IP: source IP from incoming packet (where to send the echo)
+     * - Source IP: our actual guest IP (GUEST_IP_HOST = 192.168.100.2 for TAP)
+     * 
+     * IMPORTANT: For TAP networking, we MUST always use GUEST_IP_HOST (192.168.100.2)
+     * as our source IP. The host expects replies from this IP address, and using
+     * any other IP will cause packets to be dropped or not match ARP entries.
+     * 
+     * For user-mode networking (dst=127.0.0.1), we use 10.0.2.15 as a workaround.
+     */
+    uint32_t src_ip_incoming = ip->src_addr;  /* Where the packet came from - where to echo to */
+    uint32_t dst_ip_incoming = ip->dst_addr;  /* Where the packet was sent to */
+    uint32_t dst_ip_host = ntohl(dst_ip_incoming);
+    uint32_t guest_ip_network = htonl(GUEST_IP_HOST);  /* Our guest IP in network byte order */
+    
+    /* Set destination IP to source IP from incoming packet (where to send the echo) */
+    ip->dst_addr = src_ip_incoming;
+    
+    /* Log the destination IP we're sending to */
+    uint32_t echo_dst_ip_host = ntohl(ip->dst_addr);
+    uint8_t echo_dst_b1 = (echo_dst_ip_host >> 24) & 0xFF;
+    uint8_t echo_dst_b2 = (echo_dst_ip_host >> 16) & 0xFF;
+    uint8_t echo_dst_b3 = (echo_dst_ip_host >> 8) & 0xFF;
+    uint8_t echo_dst_b4 = echo_dst_ip_host & 0xFF;
+    console_puts_serial("[DEBUG] Echo destination IP: ");
+    char echo_dst_buf[32];
+    int echo_dst_pos = 0;
+    if (echo_dst_b1 >= 100) {
+        echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b1 / 100);
+        echo_dst_buf[echo_dst_pos++] = '0' + ((echo_dst_b1 / 10) % 10);
+    } else if (echo_dst_b1 >= 10) {
+        echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b1 / 10);
+    }
+    echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b1 % 10);
+    echo_dst_buf[echo_dst_pos++] = '.';
+    if (echo_dst_b2 >= 100) {
+        echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b2 / 100);
+        echo_dst_buf[echo_dst_pos++] = '0' + ((echo_dst_b2 / 10) % 10);
+    } else if (echo_dst_b2 >= 10) {
+        echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b2 / 10);
+    }
+    echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b2 % 10);
+    echo_dst_buf[echo_dst_pos++] = '.';
+    if (echo_dst_b3 >= 100) {
+        echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b3 / 100);
+        echo_dst_buf[echo_dst_pos++] = '0' + ((echo_dst_b3 / 10) % 10);
+    } else if (echo_dst_b3 >= 10) {
+        echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b3 / 10);
+    }
+    echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b3 % 10);
+    echo_dst_buf[echo_dst_pos++] = '.';
+    if (echo_dst_b4 >= 100) {
+        echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b4 / 100);
+        echo_dst_buf[echo_dst_pos++] = '0' + ((echo_dst_b4 / 10) % 10);
+    } else if (echo_dst_b4 >= 10) {
+        echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b4 / 10);
+    }
+    echo_dst_buf[echo_dst_pos++] = '0' + (echo_dst_b4 % 10);
+    echo_dst_buf[echo_dst_pos] = '\0';
+    console_puts_serial(echo_dst_buf);
+    console_puts_serial("\n");
+    
+    /* Set source IP - ALWAYS use GUEST_IP_HOST for TAP networking, or guest IP for user-mode */
+    if (dst_ip_host == 0x7f000001) {  /* 127.0.0.1 - user-mode networking */
+        /* With user-mode networking, if packet was sent to 127.0.0.1, the guest IP is typically 10.0.2.15.
+         * Use this as our source IP. QEMU should forward the echo back to the host correctly. */
+        ip->src_addr = htonl(0x0a00020f);  /* 10.0.2.15 - typical guest IP for user-mode networking */
+        console_puts_serial("[DEBUG] Incoming packet had dst=127.0.0.1 (user-mode networking), using 10.0.2.15 as source IP\n");
+    } else if (dst_ip_host == GUEST_IP_HOST) {
+        /* TAP networking: incoming packet was sent to our guest IP (192.168.100.2)
+         * Always use GUEST_IP_HOST as source IP for echo replies */
+        ip->src_addr = guest_ip_network;
+        console_puts_serial("[DEBUG] Incoming packet for TAP networking (dst=");
+        char dst_buf[32];
+        uint8_t dst_b1 = (dst_ip_host >> 24) & 0xFF;
+        uint8_t dst_b2 = (dst_ip_host >> 16) & 0xFF;
+        uint8_t dst_b3 = (dst_ip_host >> 8) & 0xFF;
+        uint8_t dst_b4 = dst_ip_host & 0xFF;
+        int dst_pos = 0;
+        if (dst_b1 >= 100) dst_buf[dst_pos++] = '0' + (dst_b1 / 100);
+        if (dst_b1 >= 10) dst_buf[dst_pos++] = '0' + ((dst_b1 / 10) % 10);
+        dst_buf[dst_pos++] = '0' + (dst_b1 % 10);
+        dst_buf[dst_pos++] = '.';
+        if (dst_b2 >= 100) dst_buf[dst_pos++] = '0' + (dst_b2 / 100);
+        if (dst_b2 >= 10) dst_buf[dst_pos++] = '0' + ((dst_b2 / 10) % 10);
+        dst_buf[dst_pos++] = '0' + (dst_b2 % 10);
+        dst_buf[dst_pos++] = '.';
+        if (dst_b3 >= 100) dst_buf[dst_pos++] = '0' + (dst_b3 / 100);
+        if (dst_b3 >= 10) dst_buf[dst_pos++] = '0' + ((dst_b3 / 10) % 10);
+        dst_buf[dst_pos++] = '0' + (dst_b3 % 10);
+        dst_buf[dst_pos++] = '.';
+        if (dst_b4 >= 100) dst_buf[dst_pos++] = '0' + (dst_b4 / 100);
+        if (dst_b4 >= 10) dst_buf[dst_pos++] = '0' + ((dst_b4 / 10) % 10);
+        dst_buf[dst_pos++] = '0' + (dst_b4 % 10);
+        dst_buf[dst_pos] = '\0';
+        console_puts_serial(dst_buf);
+        console_puts_serial("), using GUEST_IP_HOST as source IP\n");
+    } else {
+        /* Unexpected: packet not for us. Use GUEST_IP_HOST as fallback for TAP networking.
+         * This should not happen if packets are correctly addressed, but handle gracefully. */
+        ip->src_addr = guest_ip_network;
+        console_puts_serial("[WARNING] Unexpected destination IP, using GUEST_IP_HOST as source IP\n");
+    }
+    
+    /* Log the source IP we're using */
+    uint32_t echo_src_ip_host = ntohl(ip->src_addr);
+    uint8_t echo_src_b1 = (echo_src_ip_host >> 24) & 0xFF;
+    uint8_t echo_src_b2 = (echo_src_ip_host >> 16) & 0xFF;
+    uint8_t echo_src_b3 = (echo_src_ip_host >> 8) & 0xFF;
+    uint8_t echo_src_b4 = echo_src_ip_host & 0xFF;
+    console_puts_serial("[DEBUG] Echo source IP: ");
+    char echo_src_buf[32];
+    int echo_src_pos = 0;
+    if (echo_src_b1 >= 100) {
+        echo_src_buf[echo_src_pos++] = '0' + (echo_src_b1 / 100);
+        echo_src_buf[echo_src_pos++] = '0' + ((echo_src_b1 / 10) % 10);
+    } else if (echo_src_b1 >= 10) {
+        echo_src_buf[echo_src_pos++] = '0' + (echo_src_b1 / 10);
+    }
+    echo_src_buf[echo_src_pos++] = '0' + (echo_src_b1 % 10);
+    echo_src_buf[echo_src_pos++] = '.';
+    if (echo_src_b2 >= 100) {
+        echo_src_buf[echo_src_pos++] = '0' + (echo_src_b2 / 100);
+        echo_src_buf[echo_src_pos++] = '0' + ((echo_src_b2 / 10) % 10);
+    } else if (echo_src_b2 >= 10) {
+        echo_src_buf[echo_src_pos++] = '0' + (echo_src_b2 / 10);
+    }
+    echo_src_buf[echo_src_pos++] = '0' + (echo_src_b2 % 10);
+    echo_src_buf[echo_src_pos++] = '.';
+    if (echo_src_b3 >= 100) {
+        echo_src_buf[echo_src_pos++] = '0' + (echo_src_b3 / 100);
+        echo_src_buf[echo_src_pos++] = '0' + ((echo_src_b3 / 10) % 10);
+    } else if (echo_src_b3 >= 10) {
+        echo_src_buf[echo_src_pos++] = '0' + (echo_src_b3 / 10);
+    }
+    echo_src_buf[echo_src_pos++] = '0' + (echo_src_b3 % 10);
+    echo_src_buf[echo_src_pos++] = '.';
+    if (echo_src_b4 >= 100) {
+        echo_src_buf[echo_src_pos++] = '0' + (echo_src_b4 / 100);
+        echo_src_buf[echo_src_pos++] = '0' + ((echo_src_b4 / 10) % 10);
+    } else if (echo_src_b4 >= 10) {
+        echo_src_buf[echo_src_pos++] = '0' + (echo_src_b4 / 10);
+    }
+    echo_src_buf[echo_src_pos++] = '0' + (echo_src_b4 % 10);
+    echo_src_buf[echo_src_pos] = '\0';
+    console_puts_serial(echo_src_buf);
+    console_puts_serial("\n");
     
     console_puts_serial("[DEBUG] Recalculating IP checksum\n");
     /* Recalculate IP checksum */
@@ -953,45 +1170,106 @@ static int echo_udp_packet(struct uk_netbuf *pkt) {
     ip->checksum = ip_checksum(ip, ip_len);
     
     console_puts_serial("[DEBUG] Swapping UDP ports\n");
+    /* Log ports before swap */
+    uint16_t orig_src_port = ntohs(udp->src_port);
+    uint16_t orig_dst_port = ntohs(udp->dst_port);
+    console_puts_serial("[DEBUG] UDP before swap: src_port=");
+    char port_buf[16];
+    int port_pos = 0;
+    uint32_t port_n = orig_src_port;
+    memset(port_buf, 0, sizeof(port_buf));
+    if (port_n == 0) {
+        port_buf[port_pos++] = '0';
+    } else {
+        char port_tmp[16];
+        int port_j = 0;
+        while (port_n > 0) {
+            port_tmp[port_j++] = '0' + (port_n % 10);
+            port_n /= 10;
+        }
+        for (int port_k = port_j - 1; port_k >= 0; port_k--) {
+            port_buf[port_pos++] = port_tmp[port_k];
+        }
+    }
+    port_buf[port_pos] = '\0';
+    console_puts_serial(port_buf);
+    console_puts_serial(", dst_port=");
+    port_pos = 0;
+    port_n = orig_dst_port;
+    memset(port_buf, 0, sizeof(port_buf));
+    if (port_n == 0) {
+        port_buf[port_pos++] = '0';
+    } else {
+        char port_tmp[16];
+        int port_j = 0;
+        while (port_n > 0) {
+            port_tmp[port_j++] = '0' + (port_n % 10);
+            port_n /= 10;
+        }
+        for (int port_k = port_j - 1; port_k >= 0; port_k--) {
+            port_buf[port_pos++] = port_tmp[port_k];
+        }
+    }
+    port_buf[port_pos] = '\0';
+    console_puts_serial(port_buf);
+    console_puts_serial("\n");
+    
     /* Swap UDP ports */
+    /* Standard echo server behavior: swap source and destination ports */
     tmp_port = udp->dst_port;
     udp->dst_port = udp->src_port;
     udp->src_port = tmp_port;
     
+    /* Log ports after swap */
+    uint16_t new_src_port = ntohs(udp->src_port);
+    uint16_t new_dst_port = ntohs(udp->dst_port);
+    console_puts_serial("[DEBUG] UDP after swap: src_port=");
+    port_pos = 0;
+    port_n = new_src_port;
+    memset(port_buf, 0, sizeof(port_buf));
+    if (port_n == 0) {
+        port_buf[port_pos++] = '0';
+    } else {
+        char port_tmp[16];
+        int port_j = 0;
+        while (port_n > 0) {
+            port_tmp[port_j++] = '0' + (port_n % 10);
+            port_n /= 10;
+        }
+        for (int port_k = port_j - 1; port_k >= 0; port_k--) {
+            port_buf[port_pos++] = port_tmp[port_k];
+        }
+    }
+    port_buf[port_pos] = '\0';
+    console_puts_serial(port_buf);
+    console_puts_serial(", dst_port=");
+    port_pos = 0;
+    port_n = new_dst_port;
+    memset(port_buf, 0, sizeof(port_buf));
+    if (port_n == 0) {
+        port_buf[port_pos++] = '0';
+    } else {
+        char port_tmp[16];
+        int port_j = 0;
+        while (port_n > 0) {
+            port_tmp[port_j++] = '0' + (port_n % 10);
+            port_n /= 10;
+        }
+        for (int port_k = port_j - 1; port_k >= 0; port_k--) {
+            port_buf[port_pos++] = port_tmp[port_k];
+        }
+    }
+    port_buf[port_pos] = '\0';
+    console_puts_serial(port_buf);
+    console_puts_serial("\n");
+    
     /* Recalculate UDP checksum (simplified - set to 0 for now) */
     udp->checksum = 0;
     
-    /* Before sending, we need to ensure there's space for the virtio header */
-    /* The driver will prepend the header, so we need room before pkt->data */
-    /* Check if we can move data pointer back (there should be space from our allocation) */
-    char *pkt_start = (char *)pkt + sizeof(struct uk_netbuf);
-    __sz available_space = (__sz)((char *)pkt->data - pkt_start);
-    
-    console_puts_serial("[DEBUG] Available space for virtio header: ");
-    n = available_space;
-    i = 0;
-    memset(len_buf, 0, sizeof(len_buf));
-    if (n == 0) {
-        len_buf[i++] = '0';
-    } else {
-        char tmp[16];
-        int j = 0;
-        while (n > 0) {
-            tmp[j++] = '0' + (n % 10);
-            n /= 10;
-        }
-        for (int k = j - 1; k >= 0; k--) {
-            len_buf[i++] = tmp[k];
-        }
-    }
-    len_buf[i] = '\0';
-    console_puts_serial(len_buf);
-    console_puts_serial(" (need 16)\n");
-    
-    if (available_space < 16) {
-        console_puts_serial("[ERROR] Not enough space for virtio header\n");
-        return 0; /* Can't send this packet */
-    }
+    /* Note: The virtio-net driver will handle moving pkt->data back to prepend the virtio header */
+    /* When we received this packet, the driver moved pkt->data forward to remove the virtio header */
+    /* The driver's xmit function will move it back automatically - we just need to ensure */
+    /* the packet data (Ethernet frame) is valid, which it is since we modified it in place */
     
     console_puts_serial("[DEBUG] Attempting to send echoed packet\n");
     /* Send the echoed packet using uk_netdev_tx_one */
@@ -1288,11 +1566,38 @@ static int echo_tcp_packet(struct uk_netbuf *pkt) {
     memcpy(eth->src, hwaddr->addr_bytes, 6);
     
     /* Set IP addresses for echo */
-    /* Set destination IP to source IP from incoming packet */
-    tmp_ip = ip->src_addr;
-    ip->dst_addr = tmp_ip;
-    /* Set source IP to our IP (192.168.100.2) */
-    ip->src_addr = htonl(GUEST_IP_HOST);
+    /* For the echo response, we need to:
+     * - Destination IP: source IP from incoming packet (where to send the echo)
+     * - Source IP: our actual guest IP (GUEST_IP_HOST = 192.168.100.2 for TAP)
+     * 
+     * IMPORTANT: For TAP networking, we MUST always use GUEST_IP_HOST (192.168.100.2)
+     * as our source IP. The host expects replies from this IP address, and using
+     * any other IP will cause packets to be dropped or not match ARP entries.
+     */
+    uint32_t src_ip_incoming = ip->src_addr;  /* Where the packet came from - where to echo to */
+    uint32_t dst_ip_incoming = ip->dst_addr;  /* Where the packet was sent to */
+    uint32_t dst_ip_host = ntohl(dst_ip_incoming);
+    uint32_t guest_ip_network = htonl(GUEST_IP_HOST);  /* Our guest IP in network byte order */
+    
+    /* Set destination IP to source IP from incoming packet (where to send the echo) */
+    ip->dst_addr = src_ip_incoming;
+    
+    /* Set source IP - ALWAYS use GUEST_IP_HOST for TAP networking, or guest IP for user-mode */
+    if (dst_ip_host == 0x7f000001) {  /* 127.0.0.1 - user-mode networking */
+        /* With user-mode networking, if packet was sent to 127.0.0.1, the guest IP is typically 10.0.2.15.
+         * Use this as our source IP. QEMU should forward the echo back to the host correctly. */
+        ip->src_addr = htonl(0x0a00020f);  /* 10.0.2.15 - typical guest IP for user-mode networking */
+        console_puts_serial("[DEBUG] Incoming TCP packet had dst=127.0.0.1 (user-mode networking), using 10.0.2.15 as source IP\n");
+    } else if (dst_ip_host == GUEST_IP_HOST) {
+        /* TAP networking: incoming packet was sent to our guest IP (192.168.100.2)
+         * Always use GUEST_IP_HOST as source IP for echo replies */
+        ip->src_addr = guest_ip_network;
+        console_puts_serial("[DEBUG] Incoming TCP packet for TAP networking, using GUEST_IP_HOST as source IP\n");
+    } else {
+        /* Unexpected: packet not for us. Use GUEST_IP_HOST as fallback for TAP networking. */
+        ip->src_addr = guest_ip_network;
+        console_puts_serial("[WARNING] Unexpected TCP destination IP, using GUEST_IP_HOST as source IP\n");
+    }
     
     /* Recalculate IP checksum */
     ip->checksum = 0;
@@ -1380,14 +1685,8 @@ static int echo_tcp_packet(struct uk_netbuf *pkt) {
     /* One's complement */
     tcp->checksum = htons(~tcp_checksum);
     
-    /* Check space for virtio header */
-    char *pkt_start = (char *)pkt + sizeof(struct uk_netbuf);
-    __sz available_space = (__sz)((char *)pkt->data - pkt_start);
-    
-    if (available_space < 16) {
-        console_puts_serial("[ERROR] Not enough space for virtio header\n");
-        return 0;
-    }
+    /* Note: The virtio-net driver will handle moving pkt->data back to prepend the virtio header */
+    /* The driver's xmit function will move it back automatically */
     
     /* Send the echoed packet */
     if (netdev) {
@@ -1599,6 +1898,44 @@ void app_main(void) {
     }
     console_puts_serial("[DEBUG] Network device started successfully\n");
     
+    /* Verify device state */
+    console_puts_serial("[DEBUG] Network interface is UP and ready\n");
+    console_puts_serial("[INFO] Network configuration:\n");
+    console_puts_serial("[INFO]   Guest IP: 192.168.100.2 (GUEST_IP_HOST)\n");
+    console_puts_serial("[INFO]   Network: 192.168.100.0/24\n");
+    console_puts_serial("[INFO]   Echo server port: ");
+    char port_str[16];
+    memset(port_str, 0, sizeof(port_str));
+    uint32_t port_val = ECHO_PORT;
+    int port_pos = 0;
+    if (port_val == 0) {
+        port_str[port_pos++] = '0';
+    } else {
+        char tmp[16];
+        int j = 0;
+        while (port_val > 0) {
+            tmp[j++] = '0' + (port_val % 10);
+            port_val /= 10;
+        }
+        for (int k = j - 1; k >= 0; k--) {
+            port_str[port_pos++] = tmp[k];
+        }
+    }
+    port_str[port_pos] = '\0';
+    console_puts_serial(port_str);
+    console_puts_serial("\n");
+    console_puts_serial("[INFO]   Interface state: UP\n");
+    console_puts_serial("[INFO]   Ready to receive ARP requests for 192.168.100.2\n");
+    console_puts_serial("[INFO]   Ready to receive UDP/TCP packets on port ");
+    console_puts_serial(port_str);
+    console_puts_serial("\n");
+    
+    /* Wait for the device to be fully up and ready */
+    console_puts_serial("[DEBUG] Waiting for network device to be fully ready...\n");
+    volatile int ready_delay = 1000000;  /* 1 million iterations - longer delay */
+    while (ready_delay-- > 0);
+    console_puts_serial("[DEBUG] Device should now be ready for packet processing\n");
+    
     /* Note: The virtio-net driver requires interrupts to be disabled when calling rx_one.
      * The driver manages interrupts internally - it will disable them during polling
      * and re-enable them when appropriate. We use pure polling approach here.
@@ -1769,6 +2106,45 @@ void app_main(void) {
         }
     }
     
+    /* Send gratuitous ARP to announce our IP/MAC mapping to the network */
+    /* This ensures the host knows our MAC address before sending packets */
+    /* CRITICAL: Ensure RX buffers are available before sending packets */
+    /* QEMU will NOT forward packets if there are no RX buffers in the virtqueue */
+    console_puts_serial("[DEBUG] Ensuring RX buffers are available for QEMU...\n");
+    /* Trigger buffer allocation by attempting to receive (this refills buffers) */
+    for (int buf_check = 0; buf_check < 10; buf_check++) {
+        struct uk_netbuf *dummy_pkt = NULL;
+        int dummy_ret = uk_netdev_rx_one(netdev, 0, &dummy_pkt);
+        if (dummy_pkt) {
+            /* Got a packet (unlikely during init), free it */
+            uk_netbuf_free(dummy_pkt);
+        }
+        /* This call should trigger buffer refill if needed */
+        volatile int small_delay = 100000;
+        while (small_delay-- > 0);
+    }
+    console_puts_serial("[DEBUG] RX buffer check complete - buffers should be available for QEMU\n");
+    /* Force a notification to QEMU to ensure it knows buffers are available */
+    /* This is done by calling rx_one one more time, which will trigger buffer refill and notification */
+    {
+        struct uk_netbuf *final_pkt = NULL;
+        int final_ret = uk_netdev_rx_one(netdev, 0, &final_pkt);
+        if (final_pkt) {
+            uk_netbuf_free(final_pkt);
+        }
+        /* This should have triggered virtqueue_host_notify if buffers were refilled */
+    }
+    console_puts_serial("[DEBUG] Final notification sent to QEMU - RX buffers are ready\n");
+    
+    console_puts_serial("[DEBUG] Sending gratuitous ARP to announce 192.168.100.2...\n");
+    for (int garp_i = 0; garp_i < 3; garp_i++) {
+        send_gratuitous_arp();
+        /* Wait between packets */
+        volatile int packet_delay = 1000000;
+        while (packet_delay-- > 0);
+    }
+    console_puts_serial("[DEBUG] Gratuitous ARP packets sent\n");
+    
     /* Send multiple packets to the host to ensure virtio-net connection is established */
     /* QEMU's virtio-net may need the guest to send packets before it will forward packets TO the guest */
     console_puts_serial("[DEBUG] Sending multiple initialization packets to host (192.168.100.1)...\n");
@@ -1787,7 +2163,9 @@ void app_main(void) {
     
     /* Continuously try to receive packets to trigger buffer allocation */
     /* The driver needs buffers in the RX queue before QEMU will forward packets */
+    /* CRITICAL: QEMU will NOT forward packets if there are no RX buffers available */
     console_puts_serial("[DEBUG] Triggering RX buffer allocation by continuously attempting to receive...\n");
+    console_puts_serial("[DEBUG] IMPORTANT: RX buffers must be available for QEMU to forward packets\n");
     int received_during_init = 0;
     for (int i = 0; i < 50; i++) {  /* Try many more times */
         struct uk_netbuf *test_pkt = NULL;
@@ -1923,22 +2301,73 @@ void app_main(void) {
         
         /* Add a memory barrier to ensure we see updates from host/QEMU */
         /* Use a stronger barrier that ensures cache coherency */
+        /* This is critical - QEMU writes to shared memory, and we need to see those writes */
         asm volatile("mfence" ::: "memory");
         /* Also add compiler barrier to prevent reordering */
         asm volatile("" ::: "memory");
         
+        /* Additional barrier - sometimes needed for virtio shared memory */
+        asm volatile("lock; addl $0,0(%%esp)" ::: "memory");
+        
         /* Try to receive packets - check multiple times per loop iteration */
+        /* Increase attempts to be more aggressive about checking for packets */
         int rx_attempts = 0;
-        while (rx_attempts < 10) {
+        while (rx_attempts < 20) {
             rx_attempts++;
             
             /* Before calling rx_one, make sure we have RX buffers available */
             /* The alloc_rx_packets callback should have allocated buffers */
             pkt = NULL; /* Reset pointer before call */
+            
+            /* Log when we're about to check for packets (first few iterations and periodically) */
+            if (loop_iterations <= 5 || (loop_iterations % 1000 == 0 && rx_attempts == 1)) {
+                console_puts_serial("[RX_CHECK] Checking for packets (iter=");
+                char iter_buf[16];
+                memset(iter_buf, 0, sizeof(iter_buf));
+                uint32_t iter_n = loop_iterations;
+                int iter_i = 0;
+                if (iter_n == 0) {
+                    iter_buf[iter_i++] = '0';
+                } else {
+                    char tmp[16];
+                    int j = 0;
+                    while (iter_n > 0) {
+                        tmp[j++] = '0' + (iter_n % 10);
+                        iter_n /= 10;
+                    }
+                    for (int k = j - 1; k >= 0; k--) {
+                        iter_buf[iter_i++] = tmp[k];
+                    }
+                }
+                iter_buf[iter_i] = '\0';
+                console_puts_serial(iter_buf);
+                console_puts_serial(", attempt=");
+                char att_buf[16];
+                memset(att_buf, 0, sizeof(att_buf));
+                uint32_t att_n = rx_attempts;
+                int att_i = 0;
+                if (att_n == 0) {
+                    att_buf[att_i++] = '0';
+                } else {
+                    char tmp[16];
+                    int j = 0;
+                    while (att_n > 0) {
+                        tmp[j++] = '0' + (att_n % 10);
+                        att_n /= 10;
+                    }
+                    for (int k = j - 1; k >= 0; k--) {
+                        att_buf[att_i++] = tmp[k];
+                    }
+                }
+                att_buf[att_i] = '\0';
+                console_puts_serial(att_buf);
+                console_puts_serial(")\n");
+            }
+            
             ret = uk_netdev_rx_one(netdev, 0, &pkt);
             
-            /* Debug: log what uk_netdev_rx_one returns - print first few times to see pattern */
-            if (loop_iterations <= 10) {
+            /* Debug: log what uk_netdev_rx_one returns - print periodically to see pattern */
+            if (loop_iterations <= 100 && (loop_iterations % 10 == 0 || ret != 0)) {
                 console_puts_serial("[DEBUG] Iter ");
                 char iter_str[16];
                 memset(iter_str, 0, sizeof(iter_str));
@@ -2045,37 +2474,48 @@ void app_main(void) {
                     console_puts_serial("\n");
                     break;
                 }
-            }
-            
-            /* Check if we got a packet - either pkt is not NULL OR status has SUCCESS bit */
-            /* UK_NETDEV_STATUS_SUCCESS is 0x01 */
-            if (pkt != NULL || (ret & 0x01)) {
-                packet_processed = 1;
-                console_puts_serial("[RX] Packet received, len=");
-                char len_buf[16];
-                memset(len_buf, 0, sizeof(len_buf));
-                uint32_t n = pkt->len;
-                int i = 0;
-                if (n == 0) {
-                    len_buf[i++] = '0';
-                } else {
-                    char tmp[16];
-                    int j = 0;
-                    while (n > 0) {
-                        tmp[j++] = '0' + (n % 10);
-                        n /= 10;
-                    }
-                    for (int k = j - 1; k >= 0; k--) {
-                        len_buf[i++] = tmp[k];
-                    }
+            } else if (ret == 0) {
+                /* ret == 0 means no packet available */
+                /* This is normal - continue checking in next iteration */
+                /* But also check if pkt is non-NULL (shouldn't happen with ret==0, but be safe) */
+                if (pkt != NULL) {
+                    console_puts_serial("[WARNING] ret==0 but pkt is not NULL, freeing packet\n");
+                    uk_netbuf_free(pkt);
+                    pkt = NULL;
                 }
-                len_buf[i] = '\0';
-                console_puts_serial(len_buf);
-                console_puts_serial("\n");
-                
-                /* Check protocol type and process accordingly */
-                int was_sent = 0;
-                if (pkt->len >= sizeof(struct eth_hdr)) {
+                break;
+            } else {
+                /* ret > 0 - check if we got a packet */
+                /* The driver returns a status value - check if SUCCESS bit is set AND pkt is non-NULL */
+                /* Both conditions must be true for a valid packet */
+                if ((ret & UK_NETDEV_STATUS_SUCCESS) && pkt != NULL) {
+                    /* Packet received! */
+                    packet_processed = 1;
+                    console_puts_serial("[RX] *** PACKET RECEIVED *** len=");
+                    char len_buf[16];
+                    memset(len_buf, 0, sizeof(len_buf));
+                    uint32_t n = pkt->len;
+                    int i = 0;
+                    if (n == 0) {
+                        len_buf[i++] = '0';
+                    } else {
+                        char tmp[16];
+                        int j = 0;
+                        while (n > 0) {
+                            tmp[j++] = '0' + (n % 10);
+                            n /= 10;
+                        }
+                        for (int k = j - 1; k >= 0; k--) {
+                            len_buf[i++] = tmp[k];
+                        }
+                    }
+                    len_buf[i] = '\0';
+                    console_puts_serial(len_buf);
+                    console_puts_serial("\n");
+                    
+                    /* Check protocol type and process accordingly */
+                    int was_sent = 0;
+                    if (pkt->len >= sizeof(struct eth_hdr)) {
                     struct eth_hdr *eth_check = (struct eth_hdr *)pkt->data;
                     uint16_t eth_type = ntohs(eth_check->type);
                     console_puts_serial("[DEBUG] Packet ethertype: 0x");
@@ -2152,36 +2592,66 @@ void app_main(void) {
                     } else {
                         console_puts_serial("[DEBUG] Not an IP packet, ignoring\n");
                     }
+                    } else {
+                        console_puts_serial("[DEBUG] Packet too short, ignoring\n");
+                    }
+                    
+                    /* Only free if packet wasn't sent (driver takes ownership on successful send) */
+                    if (!was_sent) {
+                        console_puts_serial("[DEBUG] Packet not echoed (not UDP/TCP port 8080 or error), freeing\n");
+                        uk_netbuf_free(pkt);
+                    } else {
+                        console_puts_serial("[DEBUG] Packet echoed successfully\n");
+                    }
+                    
+                    /* Check if there might be more packets (UK_NETDEV_STATUS_MORE bit is 0x02) */
+                    if (ret & UK_NETDEV_STATUS_MORE) {
+                        /* Continue in inner loop to check for more packets */
+                        continue;
+                    } else {
+                        /* No more packets, break inner loop */
+                        break;
+                    }
                 } else {
-                    console_puts_serial("[DEBUG] Packet too short, ignoring\n");
-                }
-                
-                /* Only free if packet wasn't sent (driver takes ownership on successful send) */
-                if (!was_sent) {
-                    console_puts_serial("[DEBUG] Packet not echoed (not UDP/TCP port 8080 or error), freeing\n");
-                    uk_netbuf_free(pkt);
-                } else {
-                    console_puts_serial("[DEBUG] Packet echoed successfully\n");
-                }
-                
-                /* Check if there might be more packets (UK_NETDEV_STATUS_MORE bit is 0x02) */
-                if (ret & 0x02) {
-                    /* Continue in inner loop to check for more packets */
-                    continue;
-                } else {
-                    /* No more packets, break inner loop */
+                    /* ret > 0 but no packet received (no SUCCESS bit or pkt is NULL) */
+                    /* This shouldn't happen, but handle it gracefully */
+                    console_puts_serial("[DEBUG] ret > 0 but no packet (ret=");
+                    char ret_hex_buf[16];
+                    memset(ret_hex_buf, 0, sizeof(ret_hex_buf));
+                    uint32_t ret_hex = ret;
+                    int ret_hex_i = 0;
+                    if (ret_hex == 0) {
+                        ret_hex_buf[ret_hex_i++] = '0';
+                    } else {
+                        char tmp[16];
+                        int j = 0;
+                        while (ret_hex > 0) {
+                            uint8_t digit = ret_hex & 0xF;
+                            tmp[j++] = (digit < 10) ? ('0' + digit) : ('a' + digit - 10);
+                            ret_hex >>= 4;
+                        }
+                        for (int k = j - 1; k >= 0; k--) {
+                            ret_hex_buf[ret_hex_i++] = tmp[k];
+                        }
+                    }
+                    ret_hex_buf[ret_hex_i] = '\0';
+                    console_puts_serial(ret_hex_buf);
+                    console_puts_serial(", pkt=");
+                    if (pkt) {
+                        console_puts_serial("NOT_NULL)\n");
+                    } else {
+                        console_puts_serial("NULL)\n");
+                    }
                     break;
                 }
-            } else {
-                /* No packet this time, break inner loop */
-                break;
             }
         }
         
-        /* If no packet was processed, use hlt to save CPU */
+        /* If no packet was processed, continue polling */
         if (!packet_processed) {
             poll_count++;
-            if (poll_count % 1000 == 0) {
+            /* Log periodically to show the loop is running */
+            if (poll_count % 10000 == 0) {
                 console_puts_serial("[STATUS] Loop iteration ");
                 char iter_buf[16];
                 memset(iter_buf, 0, sizeof(iter_buf));

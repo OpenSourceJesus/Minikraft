@@ -39,6 +39,10 @@ void virtqueue_host_notify(struct virtqueue *vq);
 int virtqueue_intr_enable(struct virtqueue *vq);
 int virtqueue_intr_disable(struct virtqueue *vq);
 void virtqueue_destroy(struct virtqueue *vq, struct uk_alloc *a);
+/* Force available ring index to be visible to QEMU (for cache coherency) */
+void virtqueue_flush_avail_idx(struct virtqueue *vq);
+/* Reset available ring index to 0 (used when reinitializing queue) */
+void virtqueue_reset_avail_idx(struct virtqueue *vq);
 
 #endif /* __VIRTIO_VIRTQUEUE_H__ */
 

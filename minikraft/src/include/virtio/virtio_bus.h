@@ -47,6 +47,27 @@ struct virtio_dev {
 #define VIRTIO_CONFIG_STATUS_FEATURES_OK 8
 #define VIRTIO_CONFIG_STATUS_FAIL      128
 
+/* Legacy PCI register offsets (I/O space access) */
+#define VIRTIO_PCI_HOST_FEATURES        0x00
+#define VIRTIO_PCI_GUEST_FEATURES       0x04
+#define VIRTIO_PCI_QUEUE_PFN            0x08
+#define VIRTIO_PCI_QUEUE_NUM            0x0C
+#define VIRTIO_PCI_QUEUE_SEL           0x0E
+#define VIRTIO_PCI_QUEUE_NOTIFY        0x10
+#define VIRTIO_PCI_STATUS              0x12
+#define VIRTIO_PCI_ISR                 0x13
+#define VIRTIO_PCI_CONFIG              0x14
+
+/* Legacy PCI variables (exported from virtio_bus.c) */
+extern uint32_t virtio_pci_legacy_base;
+extern int virtio_bar_is_io_space;
+
+/* Legacy PCI access functions */
+uint32_t virtio_pci_legacy_read32(uint32_t offset);
+void virtio_pci_legacy_write32(uint32_t offset, uint32_t value);
+uint16_t virtio_pci_legacy_read16(uint32_t offset);
+void virtio_pci_legacy_write16(uint32_t offset, uint16_t value);
+
 /* Functions */
 __u64 virtio_feature_get(struct virtio_dev *vdev);
 void virtio_feature_set(struct virtio_dev *vdev);

@@ -37,6 +37,10 @@ import os, sys, subprocess
 import shutil
 import signal
 import socket
+import time
+
+# Path to QEMU 10.2.0 executable
+QEMU_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'qemu-10.2.0', 'build', 'qemu-system-x86_64')
 
 
 ## https://github.com/unikernelLinux/ukl.git
@@ -1311,12 +1315,13 @@ if use_tap:
 	
 	# Build QEMU command - minikraft doesn't need -initrd
 	qemu_cmd_base = [
-		'qemu-system-x86_64',
+		QEMU_BIN,
 		'-m', 'size=1G',
 		'--no-reboot',
 		'-kernel', kernel,
-		'-device', 'virtio-net-pci,netdev=mynet0,mac=52:54:00:12:34:56',
-		'-netdev', f'tap,id=mynet0,ifname={tap_interface},script=no,downscript=no,vhost=on',
+		'-device', 'virtio-net-pci,netdev=mynet0,mac=52:54:00:12:34:56,disable-legacy=off,disable-modern=off',
+		'-trace', 'virtio*', '-D', '/tmp/qemu_trace.log',
+		'-netdev', f'tap,id=mynet0,ifname={tap_interface},script=no,downscript=no,vhost=off',
 	]
 	
 	# Minikraft needs BIOS for multiboot, Linux needs initrd and append
@@ -1362,7 +1367,7 @@ else:
 	hostfwd = f'hostfwd=udp::{host_port}-:{guest_port}'
 	
 	qemu_cmd_base = [
-		'qemu-system-x86_64',
+		QEMU_BIN,
 		'-m', 'size=1G',
 		'--no-reboot',
 		'-kernel', kernel,
@@ -1387,39 +1392,95 @@ else:
 
 # Verify TAP interface is set up if using TAP networking
 if use_tap:
-	# Check if TAP interface exists and is configured
+	# First, check if there's a QEMU process already using the TAP interface
+	# This can happen if a previous run didn't exit cleanly
+	print(f"[DEBUG] Checking for existing QEMU processes using {tap_interface}...")
+	try:
+		ps_result = subprocess.run(['pgrep', '-f', f'qemu.*{tap_interface}'], 
+		                          capture_output=True, text=True, check=False)
+		if ps_result.returncode == 0 and ps_result.stdout.strip():
+			pids = ps_result.stdout.strip().split('\n')
+			print(f"WARNING: Found {len(pids)} existing QEMU process(es) that may be using {tap_interface}")
+			print(f"         PIDs: {', '.join(pids)}")
+			print(f"         Attempting to terminate them...")
+			for pid in pids:
+				try:
+					subprocess.run(['sudo', 'kill', '-TERM', pid], check=False, timeout=2)
+				except:
+					pass
+			time.sleep(1)  # Give processes time to terminate
+			# Check again and kill if still running
+			ps_result2 = subprocess.run(['pgrep', '-f', f'qemu.*{tap_interface}'], 
+			                           capture_output=True, text=True, check=False)
+			if ps_result2.returncode == 0 and ps_result2.stdout.strip():
+				pids2 = ps_result2.stdout.strip().split('\n')
+				print(f"         Some processes still running, killing forcefully...")
+				for pid in pids2:
+					try:
+						subprocess.run(['sudo', 'kill', '-KILL', pid], check=False, timeout=2)
+					except:
+						pass
+				time.sleep(0.5)
+	except FileNotFoundError:
+		print("WARNING: 'pgrep' command not found, cannot check for existing QEMU processes")
+	except Exception as e:
+		print(f"WARNING: Error checking for existing QEMU processes: {e}")
+	
+	# Now check if TAP interface exists and clean it up if needed
 	check_tap_cmd = ['ip', 'link', 'show', tap_interface]
 	try:
 		result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
 		if result.returncode != 0:
-			print(f"ERROR: TAP interface '{tap_interface}' not found!")
-			print(f"       Run: cd minikraft && sudo ./setup_tap.sh")
-			print(f"       Or create manually:")
-			print(f"         sudo ip tuntap add mode tap name {tap_interface}")
-			print(f"         sudo ip addr add 192.168.100.1/24 dev {tap_interface}")
-			print(f"         sudo ip link set {tap_interface} up")
-			sys.exit(1)
+			print(f"TAP interface '{tap_interface}' not found, creating it...")
+			# Try to create the TAP interface
+			try:
+				subprocess.run(['sudo', 'ip', 'tuntap', 'add', 'mode', 'tap', 'name', tap_interface], 
+				             check=True, timeout=5)
+				print(f"✓ Created TAP interface '{tap_interface}'")
+			except subprocess.CalledProcessError as e:
+				print(f"ERROR: Failed to create TAP interface '{tap_interface}': {e}")
+				print(f"       You may need to run manually:")
+				print(f"       sudo ip tuntap add mode tap name {tap_interface}")
+				sys.exit(1)
+			except Exception as e:
+				print(f"ERROR: Failed to create TAP interface '{tap_interface}': {e}")
+				sys.exit(1)
 		else:
-			# Check if interface is up
-			if 'state UP' not in result.stdout and 'state UNKNOWN' not in result.stdout:
-				print(f"WARNING: TAP interface '{tap_interface}' exists but may not be UP")
-				print(f"         Run: sudo ip link set {tap_interface} up")
+			# Interface exists - check if it's in use and clean it up if needed
+			if 'state UNKNOWN' in result.stdout or 'state DOWN' in result.stdout:
+				# Interface exists but may be in a bad state - try to bring it down and up
+				print(f"[DEBUG] TAP interface '{tap_interface}' exists but may need cleanup...")
+				try:
+					# Bring it down first to release any resources
+					subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'down'], 
+					             check=False, timeout=2)
+					time.sleep(0.2)
+				except:
+					pass
 			
-			# Check if IP is configured
+			# Check if IP is configured, add if not
 			check_ip_cmd = ['ip', 'addr', 'show', tap_interface]
 			ip_result = subprocess.run(check_ip_cmd, capture_output=True, text=True, check=False)
-			if '192.168.100.1' not in ip_result.stdout:
-				print(f"WARNING: TAP interface '{tap_interface}' may not have IP configured")
-				print(f"         Expected: 192.168.100.1/24")
-				print(f"         Run: sudo ip addr add 192.168.100.1/24 dev {tap_interface}")
+			if ip_result.returncode == 0:
+				if '192.168.100.1' not in ip_result.stdout:
+					print(f"Configuring IP address on {tap_interface}...")
+					try:
+						subprocess.run(['sudo', 'ip', 'addr', 'add', '192.168.100.1/24', 'dev', tap_interface], 
+						             check=False, timeout=2)
+					except:
+						pass
 			
-			# Check carrier status - NO-CARRIER is normal before QEMU connects
-			# But we'll check again after QEMU starts
-			if 'NO-CARRIER' in result.stdout:
-				print(f"NOTE: TAP interface '{tap_interface}' shows NO-CARRIER (normal before QEMU connects)")
-				print(f"      It should get carrier signal once QEMU attaches to it")
+			# Bring interface up
+			try:
+				subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'up'], 
+				             check=False, timeout=2)
+				time.sleep(0.2)
+				print(f"✓ TAP interface '{tap_interface}' is ready")
+			except:
+				print(f"WARNING: Could not bring {tap_interface} up, continuing anyway...")
 	except FileNotFoundError:
 		print("WARNING: 'ip' command not found, cannot verify TAP interface")
+		print("         You may need to manually set up the TAP interface")
 
 cmd = (['sudo'] + qemu_cmd_base) if use_sudo else qemu_cmd_base
 if '--nographic' in sys.argv:
@@ -1436,10 +1497,8 @@ elif use_minikraft and '--nographic' not in sys.argv:
 	# Minikraft doesn't use -append, so we add serial console directly
 	cmd.extend(['-serial', 'stdio'])
 if '--kvm' in sys.argv:
-	## faster
+	# faster
 	cmd.append('-enable-kvm')
-
-import time
 
 # ============================================================================
 # Unikraft Support Functions
@@ -1553,7 +1612,7 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 			print("Error: No Unikraft image found")
 			return
 		
-		cmd = ['qemu-system-x86_64', '-kernel', image_path, '-m', memory]
+		cmd = [QEMU_BIN, '-kernel', image_path, '-m', memory]
 		
 		if kvm and os.path.exists('/dev/kvm'):
 			cmd.extend(['-enable-kvm', '-cpu', 'host'])
@@ -1746,7 +1805,7 @@ if '--run' in sys.argv:
 				print("   Solutions:")
 				print("   1. Configure passwordless sudo:")
 				print("      sudo visudo")
-				print("      Add line: your_username ALL=(ALL) NOPASSWD: /usr/bin/qemu-system-x86_64")
+				print(f"      Add line: your_username ALL=(ALL) NOPASSWD: {QEMU_BIN}")
 				print("   2. Or run the script with sudo (but this may cause other permission issues)")
 				print("   3. Or use user-mode networking instead (remove --tap option)")
 				if stdout_file:
@@ -1764,8 +1823,74 @@ if '--run' in sys.argv:
 			print(f"ERROR: Failed to start QEMU: {e}")
 			sys.exit(1)
 		
+		# Immediately set up ARP table for TAP networking (MAC is hardcoded in QEMU command)
+		if use_tap and use_minikraft:
+			# The MAC address is hardcoded as 52:54:00:12:34:56 in the QEMU command
+			# Set up ARP table immediately so host can send packets to guest
+			guest_mac = "52:54:00:12:34:56"
+			guest_ip = "192.168.100.2"
+			print(f"\n[ARP Setup] Setting up ARP table for guest immediately...")
+			print(f"  Guest IP: {guest_ip}")
+			print(f"  Guest MAC: {guest_mac}")
+			try:
+				# Remove any existing entry first (including FAILED/INCOMPLETE ones)
+				subprocess.run(['sudo', 'ip', 'neigh', 'del', guest_ip, 'dev', tap_interface], 
+				              capture_output=True, check=False)
+				time.sleep(0.3)
+				# Add new entry with PERMANENT flag to ensure it sticks
+				result = subprocess.run(['sudo', 'ip', 'neigh', 'add', guest_ip, 
+				                        'lladdr', guest_mac, 'dev', tap_interface, 'nud', 'permanent'],
+				                       capture_output=True, text=True, check=False)
+				if result.returncode == 0:
+					print(f"  ✓ ARP entry added (permanent): {guest_ip} -> {guest_mac}")
+					# Verify it was added
+					time.sleep(0.3)
+					verify_arp = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+					                          capture_output=True, text=True, check=False)
+					if guest_ip in verify_arp.stdout:
+						for line in verify_arp.stdout.split('\n'):
+							if guest_ip in line:
+								print(f"  Verified: {line.strip()}")
+								# Check if it's REACHABLE or PERMANENT
+								if 'REACHABLE' in line or 'PERMANENT' in line or 'STALE' in line:
+									print(f"  ✓ ARP entry is active")
+								elif 'FAILED' in line or 'INCOMPLETE' in line:
+									print(f"  ⚠ WARNING: ARP entry is not active: {line.strip()}")
+								break
+					else:
+						print(f"  ⚠ WARNING: ARP entry not found in ARP table!")
+						print(f"    Current ARP table:")
+						print(verify_arp.stdout)
+				else:
+					print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
+					print(f"    Try manually: sudo ip neigh add {guest_ip} lladdr {guest_mac} dev {tap_interface} nud permanent")
+			except Exception as e:
+				print(f"  ⚠ Could not add ARP entry: {e}")
+				print(f"    Try manually: sudo ip neigh add {guest_ip} lladdr {guest_mac} dev {tap_interface} nud permanent")
+			
+			# Also ensure routing is set up - add route if needed
+			try:
+				# Check if route exists
+				route_check = subprocess.run(['ip', 'route', 'show', 'dev', tap_interface], 
+				                             capture_output=True, text=True, check=False)
+				if '192.168.100.0/24' not in route_check.stdout and '192.168.100.2' not in route_check.stdout:
+					# Add route to guest network
+					route_result = subprocess.run(['sudo', 'ip', 'route', 'add', '192.168.100.0/24', 
+					                              'dev', tap_interface],
+					                             capture_output=True, text=True, check=False)
+					if route_result.returncode == 0:
+						print(f"  ✓ Added route to 192.168.100.0/24 via {tap_interface}")
+					else:
+						# Route might already exist via another interface, that's OK
+						if 'File exists' not in route_result.stderr:
+							print(f"  Note: Could not add route (may already exist): {route_result.stderr.strip()}")
+			except Exception as e:
+				print(f"  Note: Could not check/add route: {e}")
+			
+			print("")
+		
 		def cleanup_qemu():
-			"""Terminate QEMU process"""
+			"""Terminate QEMU process and clean up TAP interface"""
 			if stdout_file:
 				stdout_file.close()
 			stderr_file.close()
@@ -1778,6 +1903,18 @@ if '--run' in sys.argv:
 					print("QEMU didn't terminate gracefully, killing...")
 					proc.kill()
 					proc.wait()
+			
+			# Clean up TAP interface if using TAP networking
+			if use_tap:
+				print(f"Cleaning up TAP interface {tap_interface}...")
+				try:
+					# Bring interface down to release resources
+					subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'down'], 
+					             check=False, timeout=2)
+					time.sleep(0.2)
+					print(f"✓ TAP interface {tap_interface} cleaned up")
+				except Exception as e:
+					print(f"Note: Could not clean up TAP interface (this is usually OK): {e}")
 		
 		def signal_handler(sig, frame):
 			"""Handle Ctrl+C by terminating QEMU and exiting"""
@@ -2050,6 +2187,30 @@ if '--run' in sys.argv:
 						print("  ⚠ Could not extract MAC address from console output")
 						print("    Using default MAC from QEMU configuration: 52:54:00:12:34:56")
 						mac_addr = "52:54:00:12:34:56"  # Use the MAC we set in QEMU command
+					
+					# Always try to set up ARP table with the known MAC address
+					if not mac_addr:
+						mac_addr = "52:54:00:12:34:56"  # Fallback to QEMU default
+					
+					# Set up ARP table immediately with the known MAC
+					print(f"  Setting up ARP table for guest IP 192.168.100.2 with MAC {mac_addr}...")
+					try:
+						# Remove any existing entry first
+						subprocess.run(['sudo', 'ip', 'neigh', 'del', '192.168.100.2', 'dev', tap_interface], 
+						              capture_output=True, check=False)
+						time.sleep(0.2)
+						# Add new entry
+						result = subprocess.run(['sudo', 'ip', 'neigh', 'add', '192.168.100.2', 
+						                        'lladdr', mac_addr, 'dev', tap_interface],
+						                       capture_output=True, text=True, check=False)
+						if result.returncode == 0:
+							print(f"  ✓ ARP entry added: 192.168.100.2 -> {mac_addr}")
+						else:
+							print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
+							print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
+					except Exception as e:
+						print(f"  ⚠ Could not add ARP entry: {e}")
+						print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
 						print("  Attempting to add ARP entry with default MAC...")
 						try:
 							# Remove any existing entry first
@@ -2372,11 +2533,14 @@ if '--run' in sys.argv:
 								# Look for any indication minikraft received a packet
 								lines = console_output.split('\n')
 								recent_lines = lines[-20:]  # Check last 20 lines
+								# Look specifically for actual packet reception, not just RX_CHECK messages
 								packet_activity = [line for line in recent_lines if 
-								                  'Echoed' in line or 'received' in line.lower() or 
-								                  'packet' in line.lower() or 'UDP' in line]
+								                  '[RX] *** PACKET RECEIVED ***' in line or
+								                  '[RX] Packet received' in line or
+								                  'Echoed' in line or 
+								                  ('received' in line.lower() and 'RX_CHECK' not in line)]
 								if packet_activity:
-									print(f"    ✓ Minikraft console shows packet activity:")
+									print(f"    ✓ Minikraft console shows PACKET RECEPTION:")
 									for line in packet_activity[-3:]:
 										if line.strip():
 											print(f"      {line.strip()}")
@@ -2534,6 +2698,71 @@ if '--run' in sys.argv:
 			# Run Python script
 			test_cmd = ['python3', test_script, test_host, test_port] + test_script_args
 		
+		# Before running test, verify connectivity and packet forwarding
+		if use_tap:
+			print("Verifying connectivity to guest before running test...")
+			try:
+				# Send a single ping to verify ARP and routing are working
+				ping_result = subprocess.run(['ping', '-c', '1', '-W', '1', '192.168.100.2'],
+				                            capture_output=True, text=True, timeout=3, check=False)
+				if ping_result.returncode == 0:
+					print("  ✓ Ping successful - connectivity verified")
+				else:
+					print("  ⚠ Ping failed - this may indicate ARP/routing issues")
+					print("     ARP table entry should be set up, but ping failed")
+					print("     This might be OK if guest doesn't respond to ICMP")
+					print("     Test will proceed anyway...")
+			except Exception as e:
+				print(f"  Note: Could not ping guest: {e}")
+				print("  Test will proceed anyway...")
+			
+			# Send a test UDP packet directly to verify packet forwarding
+			print("  Sending test UDP packet to verify packet forwarding...")
+			try:
+				import socket
+				test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+				test_sock.settimeout(0.5)
+				# Send a test packet to the echo port (use guest_port for minikraft)
+				test_msg = b"TEST"
+				test_port_to_use = guest_port if use_minikraft else 8023
+				test_sock.sendto(test_msg, ('192.168.100.2', test_port_to_use))
+				print(f"  ✓ Test UDP packet sent to 192.168.100.2:{test_port_to_use}")
+				print("     IMPORTANT: Check guest console output NOW:")
+				print("     - Run: tail -f /tmp/qemu_serial.log | grep -E '(RX|RX_CHECK)'")
+				print("     - You should see '[RX_CHECK]' messages showing guest is checking for packets")
+				print("     - If packet is received, you'll see '[RX] *** PACKET RECEIVED ***'")
+				print("     - If you see '[RX_CHECK]' but no '[RX] *** PACKET RECEIVED ***',")
+				print("       then QEMU is NOT forwarding packets from TAP to guest virtio-net")
+				time.sleep(1)  # Give guest time to process
+				test_sock.close()
+			except Exception as e:
+				print(f"  Note: Could not send test packet: {e}")
+			print()
+		
+		# Print instructions for checking QEMU forwarding
+		if use_tap and use_minikraft:
+			print("=" * 50)
+			print("DIAGNOSTIC: Checking if QEMU is forwarding packets")
+			print("=" * 50)
+			print("To verify QEMU is forwarding packets from TAP to guest:")
+			print("1. Check guest console output: tail -f /tmp/qemu_serial.log")
+			print("   Look for '[RX_CHECK]' messages - these show when guest checks for packets")
+			print("   Look for '[RX] *** PACKET RECEIVED ***' - this means packet reached guest")
+			print("2. Check QEMU stderr: cat /tmp/qemu_stderr.log")
+			print("   Look for virtio-net related errors or warnings")
+			print("3. Monitor TAP interface: sudo tcpdump -i tap0 -n 'udp port 8080'")
+			print("   This confirms packets reach TAP (you already verified this)")
+			print("4. If packets reach TAP but guest doesn't see '[RX] *** PACKET RECEIVED ***':")
+			print("   - QEMU may not be forwarding packets to virtio-net")
+			print("   - Check if virtqueue has RX buffers available")
+			print("   - Check QEMU version/compatibility")
+			print("   - QEMU trace is enabled but /tmp/qemu_trace.log is empty")
+			print("     This suggests QEMU's virtio-net is not processing packets")
+			print("   - Try checking QEMU stderr for errors: cat /tmp/qemu_stderr.log")
+			print("   - Note: vhost=off is set (vhost=on can cause forwarding issues)")
+			print("=" * 50)
+			print()
+		
 		# Debug: Print what we're actually sending to
 		if use_tap and use_minikraft:
 			print(f"DEBUG: Test will send packets to: {test_host}:{test_port}")
@@ -2557,6 +2786,59 @@ if '--run' in sys.argv:
 						print(f"   Check QEMU errors: cat /tmp/qemu_stderr.log")
 			except:
 				pass
+		
+		# Before running test, verify QEMU is running and TAP is configured
+		if use_tap and use_minikraft:
+			print("\n" + "="*70)
+			print("DIAGNOSTIC: Checking QEMU and TAP interface status...")
+			print("="*70)
+			# Check if QEMU process is running
+			try:
+				qemu_check = subprocess.run(['pgrep', '-f', QEMU_BIN], 
+				                           capture_output=True, text=True, check=False)
+				if qemu_check.returncode == 0:
+					print(f"✓ QEMU process is running (PID: {qemu_check.stdout.strip()})")
+				else:
+					print("✗ QEMU process not found!")
+			except:
+				pass
+			
+			# Check TAP interface
+			try:
+				tap_check = subprocess.run(['ip', 'link', 'show', tap_interface], 
+				                          capture_output=True, text=True, check=False)
+				if tap_check.returncode == 0:
+					print(f"✓ TAP interface '{tap_interface}' exists")
+					if 'UP' in tap_check.stdout or 'UNKNOWN' in tap_check.stdout:
+						print(f"  Interface is UP")
+					else:
+						print(f"  ⚠ Interface may not be UP")
+				else:
+					print(f"✗ TAP interface '{tap_interface}' not found!")
+			except:
+				pass
+			
+			# Check ARP entry
+			try:
+				arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+				                          capture_output=True, text=True, check=False)
+				if '192.168.100.2' in arp_check.stdout:
+					print(f"✓ ARP entry exists for 192.168.100.2")
+					for line in arp_check.stdout.split('\n'):
+						if '192.168.100.2' in line:
+							print(f"  {line.strip()}")
+				else:
+					print(f"⚠ No ARP entry for 192.168.100.2")
+					print(f"  Try: sudo ip neigh add 192.168.100.2 lladdr 52:54:00:12:34:56 dev {tap_interface}")
+			except:
+				pass
+			
+			print("="*70)
+			print("If packets still fail, the issue is likely:")
+			print("1. QEMU's virtio-net not forwarding packets (QEMU bug or version issue)")
+			print("2. Unikraft virtio-net driver not properly initialized")
+			print("3. Packets not reaching QEMU's TAP interface")
+			print("="*70 + "\n")
 		
 		try:
 			test_result = subprocess.call(test_cmd)

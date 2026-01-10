@@ -8,6 +8,7 @@
 #include "../include/pci.h"
 #include "../kernel/memory.h"
 #include "../kernel/string.h"
+#include "../kernel/console.h"
 #include "../include/uk/print.h"
 #include "../include/uk/sglist.h"
 #include "../include/uk/errno.h"
@@ -32,6 +33,8 @@ static inline uint16_t io_inw(uint16_t port) {
 
 static inline void io_outw(uint16_t port, uint16_t value) {
     asm volatile("outw %0, %1" : : "a"(value), "Nd"(port));
+    /* I/O port writes are immediately visible to QEMU, but add a small delay for safety */
+    asm volatile("" ::: "memory");
 }
 
 static inline uint32_t io_inl(uint16_t port) {
@@ -42,6 +45,8 @@ static inline uint32_t io_inl(uint16_t port) {
 
 static inline void io_outl(uint16_t port, uint32_t value) {
     asm volatile("outl %0, %1" : : "a"(value), "Nd"(port));
+    /* I/O port writes are immediately visible to QEMU, but add a small delay for safety */
+    asm volatile("" ::: "memory");
 }
 
 /* Virtio MMIO register offsets (used by modern virtio-pci in BAR) */
@@ -95,7 +100,8 @@ int virtio_device_mode = 0;  /* Exported for virtqueue.c */
 int virtio_bar_is_io_space = 0;
 
 /* Legacy PCI access functions - use I/O ports for I/O space BARs, memory-mapped for memory space */
-static inline uint32_t virtio_pci_legacy_read32(uint32_t offset) {
+/* Inline versions for internal use */
+static inline uint32_t virtio_pci_legacy_read32_inline(uint32_t offset) {
     if (virtio_bar_is_io_space) {
         uint16_t port = (uint16_t)(virtio_pci_legacy_base + offset);
         asm volatile("" ::: "memory");
@@ -111,7 +117,7 @@ static inline uint32_t virtio_pci_legacy_read32(uint32_t offset) {
     }
 }
 
-static inline void virtio_pci_legacy_write32(uint32_t offset, uint32_t value) {
+static inline void virtio_pci_legacy_write32_inline(uint32_t offset, uint32_t value) {
     if (virtio_bar_is_io_space) {
         uint16_t port = (uint16_t)(virtio_pci_legacy_base + offset);
         asm volatile("" ::: "memory");
@@ -125,7 +131,7 @@ static inline void virtio_pci_legacy_write32(uint32_t offset, uint32_t value) {
     }
 }
 
-static inline uint16_t virtio_pci_legacy_read16(uint32_t offset) {
+static inline uint16_t virtio_pci_legacy_read16_inline(uint32_t offset) {
     if (virtio_bar_is_io_space) {
         uint16_t port = (uint16_t)(virtio_pci_legacy_base + offset);
         asm volatile("" ::: "memory");
@@ -141,7 +147,7 @@ static inline uint16_t virtio_pci_legacy_read16(uint32_t offset) {
     }
 }
 
-static inline void virtio_pci_legacy_write16(uint32_t offset, uint16_t value) {
+static inline void virtio_pci_legacy_write16_inline(uint32_t offset, uint16_t value) {
     if (virtio_bar_is_io_space) {
         uint16_t port = (uint16_t)(virtio_pci_legacy_base + offset);
         asm volatile("" ::: "memory");
@@ -153,6 +159,23 @@ static inline void virtio_pci_legacy_write16(uint32_t offset, uint16_t value) {
         *reg = value;
         asm volatile("" ::: "memory");
     }
+}
+
+/* Non-static wrapper functions for external use */
+uint32_t virtio_pci_legacy_read32(uint32_t offset) {
+    return virtio_pci_legacy_read32_inline(offset);
+}
+
+void virtio_pci_legacy_write32(uint32_t offset, uint32_t value) {
+    virtio_pci_legacy_write32_inline(offset, value);
+}
+
+uint16_t virtio_pci_legacy_read16(uint32_t offset) {
+    return virtio_pci_legacy_read16_inline(offset);
+}
+
+void virtio_pci_legacy_write16(uint32_t offset, uint16_t value) {
+    virtio_pci_legacy_write16_inline(offset, value);
 }
 
 static inline uint8_t virtio_pci_legacy_read8(uint32_t offset) {
@@ -364,7 +387,18 @@ void virtio_dev_status_update(struct virtio_dev *vdev, __u8 status) {
 
 void virtio_dev_drv_up(struct virtio_dev *vdev) {
     (void)vdev;
-    /* Driver is up */
+    /* Set device status to DRIVER_OK - this tells QEMU the driver is ready */
+    /* CRITICAL: QEMU won't process packets until status is DRIVER_OK */
+    /* Read current status and add DRIVER_OK bit */
+    uint8_t current_status = 0;
+    if (virtio_device_mode == 1 && virtio_pci_legacy_base != 0) {
+        current_status = virtio_pci_legacy_read8(VIRTIO_PCI_STATUS);
+    } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
+        current_status = virtio_mmio_read8(VIRTIO_MMIO_STATUS);
+    }
+    /* Add DRIVER_OK bit to current status */
+    uint8_t new_status = current_status | VIRTIO_CONFIG_STATUS_DRIVER_OK;
+    virtio_dev_status_update(vdev, new_status);
 }
 
 void virtio_config_get(struct virtio_dev *vdev, __u16 offset, void *buf,
@@ -513,6 +547,26 @@ void virtio_bus_init(void) {
             asm volatile("" ::: "memory");
         }
         
+        /* CRITICAL: For QEMU 10.2.0, try modern PCI mode first if BAR0 is memory space */
+        /* Legacy PCI with I/O space may have issues with queue state visibility */
+        uint32_t bar0 = pci_read_bar(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0);
+        int try_modern_first = 0;
+        if (bar0 != 0 && bar0 != 0xFFFFFFFF && (bar0 & 0x1) == 0) {
+            /* Memory space BAR - try modern PCI mode first */
+            try_modern_first = 1;
+            virtio_mmio_base = bar0 & ~0xF;
+            uint32_t magic = virtio_mmio_read32(VIRTIO_MMIO_MAGIC_VALUE);
+            if (magic == 0x74726976) {
+                virtio_device_mode = 2; /* Modern MMIO mode */
+                uk_pr_info("virtio_bus_init: Detected modern MMIO mode (preferred for QEMU 10.2.0)\n");
+                virtio_mmio_write8(VIRTIO_MMIO_STATUS, 0);
+                virtio_mmio_write8(VIRTIO_MMIO_STATUS, VIRTIO_CONFIG_STATUS_ACK);
+                /* Skip legacy mode if modern works */
+                goto skip_legacy;
+            }
+            virtio_mmio_base = 0;
+        }
+        
         /* Try legacy PCI mode first (like Unikraft uses) */
         if (try_legacy_pci_mode()) {
             uk_pr_info("virtio_bus_init: Using legacy PCI mode\n");
@@ -538,6 +592,8 @@ void virtio_bus_init(void) {
             /* Try reading features again after initialization */
             uint32_t features = virtio_pci_legacy_read32(VIRTIO_PCI_HOST_FEATURES);
             uk_pr_info("virtio_bus_init: Device features after init = 0x%x\n", features);
+skip_legacy:
+            (void)0; /* Label target */
         } else {
             /* Try modern MMIO mode (only for memory space BARs) */
             uint32_t bar0 = pci_read_bar(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0);
@@ -636,7 +692,10 @@ void virtio_bus_init(void) {
 }
 
 /* Register virtqueue address with QEMU */
-void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id, void *vring_addr, __u16 queue_size) {
+/* CRITICAL: Use actual addresses from vring structure, not calculated ones */
+/* This ensures QEMU sees the correct layout that matches vring_init */
+void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id, 
+                           void *desc_addr, void *avail_addr, void *used_addr, __u16 queue_size) {
     if (!virtio_pci_found) {
         uk_pr_err("virtio: Cannot register queue - PCI device not found\n");
         return;
@@ -662,14 +721,11 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id, void *vring_
             queue_size = queue_num;
         }
         
-        /* Note: QUEUE_NUM is read-only in legacy PCI - it tells us the max size */
-        /* The actual queue size is determined by the vring structure we create */
-        /* We don't write to QUEUE_NUM - we just use it to validate our queue size */
-        
+        /* Legacy PCI uses the descriptor table address as the base */
         /* Calculate physical address (assuming identity mapping) */
-        uintptr_t vring_phys = (uintptr_t)vring_addr;
+        uintptr_t desc_phys = (uintptr_t)desc_addr;
         /* Legacy PCI uses page frame number (PFN) - divide by page size (4096) */
-        uint32_t pfn = vring_phys >> 12; /* 4KB pages */
+        uint32_t pfn = desc_phys >> 12; /* 4KB pages */
         
         /* Write PFN to register - this activates the queue */
         virtio_pci_legacy_write32(VIRTIO_PCI_QUEUE_PFN, pfn);
@@ -680,13 +736,125 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id, void *vring_
         /* Verify queue is activated by reading PFN back */
         uint32_t pfn_read = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
         
-        uk_pr_info("virtio: Registered queue %u (legacy): vring at %p (phys 0x%lx), PFN 0x%x (read back 0x%x), size %u\n",
-                   queue_id, vring_addr, vring_phys, pfn, pfn_read, queue_size);
+        /* CRITICAL: Verify descriptor address is page-aligned for legacy PCI */
+        /* QEMU uses PFN * 4096 to access descriptor table, so it must be page-aligned */
+        uint32_t page_offset = desc_phys & 0xFFF;
+        int is_page_aligned = (page_offset == 0);
+        
+        /* Use console_puts_serial for critical diagnostics */
+        console_puts_serial("[VQ] Queue registration (legacy PCI): queue_id=");
+        /* Convert queue_id to string */
+        if (queue_id == 0) {
+            console_puts_serial("0");
+        } else {
+            char qid_str[16];
+            char tmp[16];
+            memset(qid_str, 0, sizeof(qid_str));
+            uint32_t qid_val = queue_id;
+            int pos = 0;
+            int j = 0;
+            while (qid_val > 0) {
+                tmp[j++] = '0' + (qid_val % 10);
+                qid_val /= 10;
+            }
+            for (int k = j - 1; k >= 0; k--) {
+                qid_str[pos++] = tmp[k];
+            }
+            qid_str[pos] = '\0';
+            console_puts_serial(qid_str);
+        }
+        console_puts_serial(", desc_addr=0x");
+        /* Convert desc_phys to hex */
+        char hex_str[32];
+        uint64_t val = desc_phys;
+        int pos = 0;
+        for (int i = 15; i >= 0; i--) {
+            uint8_t nibble = (val >> (i * 4)) & 0xF;
+            hex_str[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+        }
+        hex_str[pos] = '\0';
+        console_puts_serial(hex_str);
+        console_puts_serial(", page_offset=0x");
+        /* Convert page_offset to hex */
+        if (page_offset == 0) {
+            console_puts_serial("0");
+        } else {
+            char offset_hex[16];
+            val = page_offset;
+            pos = 0;
+            for (int i = 7; i >= 0; i--) {
+                uint8_t nibble = (val >> (i * 4)) & 0xF;
+                offset_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+            }
+            offset_hex[pos] = '\0';
+            console_puts_serial(offset_hex);
+        }
+        console_puts_serial(", page_aligned=");
+        console_puts_serial(is_page_aligned ? "YES" : "NO");
+        console_puts_serial(", PFN=0x");
+        /* Convert pfn to hex */
+        if (pfn == 0) {
+            console_puts_serial("0");
+        } else {
+            char pfn_hex[16];
+            val = pfn;
+            pos = 0;
+            for (int i = 7; i >= 0; i--) {
+                uint8_t nibble = (val >> (i * 4)) & 0xF;
+                pfn_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+            }
+            pfn_hex[pos] = '\0';
+            console_puts_serial(pfn_hex);
+        }
+        console_puts_serial(", PFN_read_back=0x");
+        /* Convert pfn_read to hex */
+        if (pfn_read == 0) {
+            console_puts_serial("0");
+        } else {
+            char pfn_read_hex[16];
+            val = pfn_read;
+            pos = 0;
+            for (int i = 7; i >= 0; i--) {
+                uint8_t nibble = (val >> (i * 4)) & 0xF;
+                pfn_read_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+            }
+            pfn_read_hex[pos] = '\0';
+            console_puts_serial(pfn_read_hex);
+        }
+        console_puts_serial("\n");
+        
+        if (!is_page_aligned) {
+            console_puts_serial("[VQ] CRITICAL ERROR: Descriptor address is NOT page-aligned!\n");
+            console_puts_serial("[VQ] QEMU will read from wrong address: PFN*4096 = 0x");
+            uint32_t qemu_read_addr = pfn * 4096;
+            char qemu_addr_hex[16];
+            val = qemu_read_addr;
+            pos = 0;
+            for (int i = 7; i >= 0; i--) {
+                uint8_t nibble = (val >> (i * 4)) & 0xF;
+                qemu_addr_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+            }
+            qemu_addr_hex[pos] = '\0';
+            console_puts_serial(qemu_addr_hex);
+            console_puts_serial(" (offset error: 0x");
+            val = page_offset;
+            pos = 0;
+            for (int i = 7; i >= 0; i--) {
+                uint8_t nibble = (val >> (i * 4)) & 0xF;
+                qemu_addr_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+            }
+            qemu_addr_hex[pos] = '\0';
+            console_puts_serial(qemu_addr_hex);
+            console_puts_serial(" bytes)\n");
+        }
         
         if (pfn_read != pfn) {
-            uk_pr_warn("virtio: Queue %u PFN mismatch: wrote 0x%x, read 0x%x\n",
-                       queue_id, pfn, pfn_read);
+            console_puts_serial("[VQ] WARNING: PFN mismatch! QEMU may be using wrong PFN!\n");
         }
+        
+        /* Also log with uk_pr_info for compatibility */
+        uk_pr_info("virtio: Registered queue %u (legacy): desc at %p (phys 0x%lx), PFN 0x%x (read back 0x%x), size %u, page_aligned=%s\n",
+                   queue_id, desc_addr, desc_phys, pfn, pfn_read, queue_size, is_page_aligned ? "YES" : "NO");
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
         /* Modern MMIO mode */
         /* Select the queue */
@@ -718,29 +886,28 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id, void *vring_
         /* Set queue size */
         virtio_mmio_write32(VIRTIO_MMIO_QUEUE_NUM, queue_size);
         
-        /* Calculate addresses for descriptor table, available ring, and used ring */
+        /* CRITICAL: Use actual addresses from vring structure, not calculated ones */
+        /* This ensures the addresses match what vring_init actually created */
         /* In x86 with identity mapping, virtual address = physical address in low memory */
-        uintptr_t vring_base = (uintptr_t)vring_addr;
-        uintptr_t desc_addr = vring_base;
-        uintptr_t avail_addr = desc_addr + (16 * queue_size);
-        uintptr_t used_addr = avail_addr + (2 * (3 + queue_size));
-        used_addr = (used_addr + 4095) & ~4095; /* Align to 4KB boundary */
+        uintptr_t desc_phys = (uintptr_t)desc_addr;
+        uintptr_t avail_phys = (uintptr_t)avail_addr;
+        uintptr_t used_phys = (uintptr_t)used_addr;
         
         /* Write physical addresses (low 32 bits only for 32-bit system) */
-        virtio_mmio_write32(VIRTIO_MMIO_QUEUE_DESC_LOW, (uint32_t)desc_addr);
+        virtio_mmio_write32(VIRTIO_MMIO_QUEUE_DESC_LOW, (uint32_t)desc_phys);
         virtio_mmio_write32(VIRTIO_MMIO_QUEUE_DESC_HIGH, 0);
-        virtio_mmio_write32(VIRTIO_MMIO_QUEUE_AVAIL_LOW, (uint32_t)avail_addr);
+        virtio_mmio_write32(VIRTIO_MMIO_QUEUE_AVAIL_LOW, (uint32_t)avail_phys);
         virtio_mmio_write32(VIRTIO_MMIO_QUEUE_AVAIL_HIGH, 0);
-        virtio_mmio_write32(VIRTIO_MMIO_QUEUE_USED_LOW, (uint32_t)used_addr);
+        virtio_mmio_write32(VIRTIO_MMIO_QUEUE_USED_LOW, (uint32_t)used_phys);
         virtio_mmio_write32(VIRTIO_MMIO_QUEUE_USED_HIGH, 0);
         
         /* Mark queue as ready */
         virtio_mmio_write32(VIRTIO_MMIO_QUEUE_READY, 1);
         
-        uk_pr_info("virtio: Registered queue %u (MMIO): vring at %p, size %u via MMIO 0x%x\n",
-                   queue_id, vring_addr, queue_size, virtio_mmio_base);
+        uk_pr_info("virtio: Registered queue %u (MMIO): size %u via MMIO 0x%x\n",
+                   queue_id, queue_size, virtio_mmio_base);
         uk_pr_info("virtio: Queue %u addresses: desc=0x%lx, avail=0x%lx, used=0x%lx\n",
-                   queue_id, desc_addr, avail_addr, used_addr);
+                   queue_id, desc_phys, avail_phys, used_phys);
     } else {
         uk_pr_err("virtio: Cannot register queue - device mode not initialized\n");
     }
