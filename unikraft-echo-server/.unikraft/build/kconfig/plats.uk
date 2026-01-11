@@ -1,0 +1,4 @@
+# Auto generated file. DO NOT EDIT
+source "/home/gileadcosman/pythonlinux/unikraft-echo-server/.unikraft/unikraft/plat/kvm/Config.uk"
+source "/home/gileadcosman/pythonlinux/unikraft-echo-server/.unikraft/unikraft/plat/xen/Config.uk"
+source "/home/gileadcosman/pythonlinux/unikraft-echo-server/.unikraft/unikraft/plat/Config.uk"

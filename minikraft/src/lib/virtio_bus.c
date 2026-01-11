@@ -5,6 +5,7 @@
 
 #include "../include/virtio/virtio_bus.h"
 #include "../include/virtio/virtqueue.h"
+#include "../include/virtio/virtio_ring.h"
 #include "../include/pci.h"
 #include "../kernel/memory.h"
 #include "../kernel/string.h"
@@ -93,11 +94,23 @@ uint32_t virtio_mmio_base = 0;
 /* Legacy PCI base address (memory-mapped, like Unikraft's pci_dev->base) */
 uint32_t virtio_pci_legacy_base = 0;  /* Exported for virtqueue.c */
 
-/* Device mode: 0 = unknown, 1 = legacy PCI, 2 = modern MMIO */
+/* Device mode: 0 = unknown, 1 = legacy PCI, 2 = modern MMIO, 3 = modern PCI */
 int virtio_device_mode = 0;  /* Exported for virtqueue.c */
 
 /* Track if BAR is I/O space (1) or memory space (0) */
 int virtio_bar_is_io_space = 0;
+
+/* Modern PCI capability offsets */
+uint8_t virtio_pci_common_cap = 0;
+uint8_t virtio_pci_notify_cap = 0;
+uint8_t virtio_pci_isr_cap = 0;
+uint8_t virtio_pci_device_cap = 0;
+uint32_t virtio_pci_notify_offset_multiplier = 0;
+
+/* PCI bus/device/function for modern PCI access */
+static uint8_t virtio_pci_bus_num = 0;
+static uint8_t virtio_pci_device_num = 0;
+static uint8_t virtio_pci_function_num = 0;
 
 /* Legacy PCI access functions - use I/O ports for I/O space BARs, memory-mapped for memory space */
 /* Inline versions for internal use */
@@ -254,6 +267,115 @@ static inline void virtio_mmio_write8(uint32_t offset, uint8_t value) {
     asm volatile("" ::: "memory");
 }
 
+/* Modern PCI capability access functions */
+/* Modern PCI uses capability structures with BAR and offset */
+static inline uint32_t virtio_pci_modern_read_cap32(uint8_t cap_offset, uint8_t offset) {
+    /* Read capability structure: offset 4 = BAR, offset 8 = offset within BAR */
+    uint32_t bar = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 4);
+    uint32_t bar_offset = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 8);
+    
+    uint32_t bar_base = bar & ~0xF;
+    uint32_t offset_in_bar = bar_offset & 0xFFFFFFFF;
+    
+    volatile uint32_t *reg = (volatile uint32_t *)(bar_base + offset_in_bar + offset);
+    asm volatile("" ::: "memory");
+    uint32_t value = *reg;
+    asm volatile("" ::: "memory");
+    return value;
+}
+
+static inline void virtio_pci_modern_write_cap32(uint8_t cap_offset, uint8_t offset, uint32_t value) {
+    uint32_t bar = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 4);
+    uint32_t bar_offset = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 8);
+    
+    uint32_t bar_base = bar & ~0xF;
+    uint32_t offset_in_bar = bar_offset & 0xFFFFFFFF;
+    
+    volatile uint32_t *reg = (volatile uint32_t *)(bar_base + offset_in_bar + offset);
+    asm volatile("" ::: "memory");
+    *reg = value;
+    asm volatile("" ::: "memory");
+}
+
+static inline uint16_t virtio_pci_modern_read_cap16(uint8_t cap_offset, uint8_t offset) {
+    uint32_t bar = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 4);
+    uint32_t bar_offset = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 8);
+    
+    uint32_t bar_base = bar & ~0xF;
+    uint32_t offset_in_bar = bar_offset & 0xFFFFFFFF;
+    
+    volatile uint16_t *reg = (volatile uint16_t *)(bar_base + offset_in_bar + offset);
+    asm volatile("" ::: "memory");
+    uint16_t value = *reg;
+    asm volatile("" ::: "memory");
+    return value;
+}
+
+static inline void virtio_pci_modern_write_cap16(uint8_t cap_offset, uint8_t offset, uint16_t value) {
+    uint32_t bar = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 4);
+    uint32_t bar_offset = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 8);
+    
+    uint32_t bar_base = bar & ~0xF;
+    uint32_t offset_in_bar = bar_offset & 0xFFFFFFFF;
+    
+    volatile uint16_t *reg = (volatile uint16_t *)(bar_base + offset_in_bar + offset);
+    asm volatile("" ::: "memory");
+    *reg = value;
+    asm volatile("" ::: "memory");
+}
+
+static inline uint8_t virtio_pci_modern_read_cap8(uint8_t cap_offset, uint8_t offset) {
+    uint32_t bar = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 4);
+    uint32_t bar_offset = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 8);
+    
+    uint32_t bar_base = bar & ~0xF;
+    uint32_t offset_in_bar = bar_offset & 0xFFFFFFFF;
+    
+    volatile uint8_t *reg = (volatile uint8_t *)(bar_base + offset_in_bar + offset);
+    asm volatile("" ::: "memory");
+    uint8_t value = *reg;
+    asm volatile("" ::: "memory");
+    return value;
+}
+
+static inline void virtio_pci_modern_write_cap8(uint8_t cap_offset, uint8_t offset, uint8_t value) {
+    uint32_t bar = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 4);
+    uint32_t bar_offset = pci_config_read(virtio_pci_bus_num, virtio_pci_device_num, virtio_pci_function_num, cap_offset + 8);
+    
+    uint32_t bar_base = bar & ~0xF;
+    uint32_t offset_in_bar = bar_offset & 0xFFFFFFFF;
+    
+    volatile uint8_t *reg = (volatile uint8_t *)(bar_base + offset_in_bar + offset);
+    asm volatile("" ::: "memory");
+    *reg = value;
+    asm volatile("" ::: "memory");
+}
+
+/* Exported modern PCI access functions */
+uint32_t virtio_pci_modern_read32(uint8_t cap_offset, uint8_t offset) {
+    return virtio_pci_modern_read_cap32(cap_offset, offset);
+}
+
+void virtio_pci_modern_write32(uint8_t cap_offset, uint8_t offset, uint32_t value) {
+    virtio_pci_modern_write_cap32(cap_offset, offset, value);
+}
+
+uint16_t virtio_pci_modern_read16(uint8_t cap_offset, uint8_t offset) {
+    return virtio_pci_modern_read_cap16(cap_offset, offset);
+}
+
+void virtio_pci_modern_write16(uint8_t cap_offset, uint8_t offset, uint16_t value) {
+    virtio_pci_modern_write_cap16(cap_offset, offset, value);
+}
+
+uint8_t virtio_pci_modern_read8(uint8_t cap_offset, uint8_t offset) {
+    return virtio_pci_modern_read_cap8(cap_offset, offset);
+}
+
+void virtio_pci_modern_write8(uint8_t cap_offset, uint8_t offset, uint8_t value) {
+    virtio_pci_modern_write_cap8(cap_offset, offset, value);
+}
+
 static struct virtio_driver *drivers[8];
 static int driver_count = 0;
 
@@ -290,6 +412,16 @@ __u64 virtio_feature_get(struct virtio_dev *vdev) {
         
         /* Legacy mode only supports 32-bit features */
         return (__u64)features;
+    } else if (virtio_device_mode == 3 && virtio_pci_common_cap != 0) {
+        /* Modern PCI mode - read from Common capability */
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x00, 0); /* Select low 32 bits */
+        uint32_t features_low = virtio_pci_modern_read32(virtio_pci_common_cap, 0x04);
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x00, 1); /* Select high 32 bits */
+        uint32_t features_high = virtio_pci_modern_read32(virtio_pci_common_cap, 0x04);
+        
+        __u64 features = ((__u64)features_high << 32) | features_low;
+        uk_pr_info("virtio: Read host features from modern PCI: 0x%llx\n", (unsigned long long)features);
+        return features;
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
         /* Modern MMIO mode - read from MMIO registers */
         /* First select low 32 bits (select 0) */
@@ -332,6 +464,14 @@ void virtio_feature_set(struct virtio_dev *vdev) {
         /* Legacy PCI mode - write to memory-mapped registers */
         virtio_pci_legacy_write32(VIRTIO_PCI_GUEST_FEATURES, (uint32_t)(vdev->features & 0xFFFFFFFF));
         uk_pr_info("virtio: Features negotiated (legacy): 0x%x\n", (uint32_t)(vdev->features & 0xFFFFFFFF));
+    } else if (virtio_device_mode == 3 && virtio_pci_common_cap != 0) {
+        /* Modern PCI mode - write to Common capability */
+        /* 0x08 = DriverFeaturesSel, 0x0C = DriverFeatures */
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x08, 0); /* Select low 32 bits */
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x0C, (uint32_t)(vdev->features & 0xFFFFFFFF));
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x08, 1); /* Select high 32 bits */
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x0C, (uint32_t)(vdev->features >> 32));
+        uk_pr_info("virtio: Features negotiated (modern PCI): 0x%llx\n", (unsigned long long)vdev->features);
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
         /* Modern MMIO mode - write to MMIO registers */
         /* First write low 32 bits (select 0) */
@@ -393,6 +533,8 @@ void virtio_dev_drv_up(struct virtio_dev *vdev) {
     uint8_t current_status = 0;
     if (virtio_device_mode == 1 && virtio_pci_legacy_base != 0) {
         current_status = virtio_pci_legacy_read8(VIRTIO_PCI_STATUS);
+    } else if (virtio_device_mode == 3 && virtio_pci_common_cap != 0) {
+        current_status = virtio_pci_modern_read8(virtio_pci_common_cap, 0x14);
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
         current_status = virtio_mmio_read8(VIRTIO_MMIO_STATUS);
     }
@@ -415,6 +557,13 @@ void virtio_config_get(struct virtio_dev *vdev, __u16 offset, void *buf,
         uint32_t config_offset = VIRTIO_PCI_CONFIG + offset;
         for (__sz i = 0; i < len; i++) {
             dst[i] = virtio_pci_legacy_read8(config_offset + i);
+        }
+        return;
+    } else if (virtio_device_mode == 3 && virtio_pci_device_cap != 0) {
+        /* Modern PCI mode - read from Device capability */
+        uint8_t *dst = (uint8_t *)buf;
+        for (__sz i = 0; i < len; i++) {
+            dst[i] = virtio_pci_modern_read8(virtio_pci_device_cap, (uint8_t)(offset + i));
         }
         return;
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
@@ -453,6 +602,109 @@ int virtio_find_vqs(struct virtio_dev *vdev, int nvqs, __u16 *desc_sizes) {
     for (i = 0; i < nvqs; i++)
         desc_sizes[i] = 256;  /* Default queue size */
     return nvqs;
+}
+
+/* Try to detect and initialize modern PCI mode */
+static int try_modern_pci_mode(void) {
+    extern uint8_t pci_find_capability(uint8_t bus, uint8_t device, uint8_t function, uint8_t cap_id);
+    
+    uk_pr_info("virtio_bus_init: Attempting to detect modern PCI mode...\n");
+    console_puts_serial("[VIO] Attempting modern PCI detection...\n");
+    
+    /* Store PCI coordinates for modern PCI access */
+    virtio_pci_bus_num = virtio_pci_bus;
+    virtio_pci_device_num = virtio_pci_device;
+    virtio_pci_function_num = virtio_pci_function;
+    
+    /* Check if device supports capabilities list */
+    uint16_t status = pci_config_read16(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0x04);
+    uk_pr_info("virtio_bus_init: PCI status register = 0x%x (capabilities bit = %s)\n",
+               status, (status & 0x10) ? "set" : "not set");
+    if (!(status & 0x10)) {
+        uk_pr_info("virtio_bus_init: Device does not support PCI capabilities list (status=0x%x)\n", status);
+        console_puts_serial("[VIO] Device does not support capabilities list\n");
+        return 0;
+    }
+    
+    /* Get capability list pointer */
+    uint8_t cap_list_ptr = pci_config_read8(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAPABILITY_LIST);
+    uk_pr_info("virtio_bus_init: Capability list pointer = 0x%x\n", cap_list_ptr);
+    console_puts_serial("[VIO] Capability list pointer = 0x");
+    if (cap_list_ptr == 0) {
+        console_puts_serial("0");
+    } else {
+        char hex[8];
+        int pos = 0;
+        for (int i = 1; i >= 0; i--) {
+            uint8_t nibble = (cap_list_ptr >> (i * 4)) & 0xF;
+            hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+        }
+        hex[pos] = '\0';
+        console_puts_serial(hex);
+    }
+    console_puts_serial("\n");
+    
+    if (cap_list_ptr == 0 || cap_list_ptr == 0xFF) {
+        uk_pr_info("virtio_bus_init: No capability list (pointer = 0x%x)\n", cap_list_ptr);
+        console_puts_serial("[VIO] No capability list found\n");
+        return 0;
+    }
+    
+    uk_pr_info("virtio_bus_init: Device supports capabilities list, scanning...\n");
+    console_puts_serial("[VIO] Scanning capabilities...\n");
+    
+    /* Find Virtio PCI capabilities */
+    uk_pr_info("virtio_bus_init: Searching for Common capability (ID=0x%x)...\n", PCI_CAP_ID_VIRTIO_PCI_COMMON);
+    virtio_pci_common_cap = pci_find_capability(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAP_ID_VIRTIO_PCI_COMMON);
+    uk_pr_info("virtio_bus_init: Common capability search result: 0x%x\n", virtio_pci_common_cap);
+    if (virtio_pci_common_cap == 0) {
+        uk_pr_info("virtio_bus_init: Modern PCI Common capability not found - device may be legacy-only\n");
+        console_puts_serial("[VIO] Common capability not found - using legacy mode\n");
+        return 0;
+    }
+    
+    uk_pr_info("virtio_bus_init: Searching for Notify capability (ID=0x%x)...\n", PCI_CAP_ID_VIRTIO_PCI_NOTIFY);
+    virtio_pci_notify_cap = pci_find_capability(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAP_ID_VIRTIO_PCI_NOTIFY);
+    uk_pr_info("virtio_bus_init: Notify capability search result: 0x%x\n", virtio_pci_notify_cap);
+    if (virtio_pci_notify_cap == 0) {
+        uk_pr_info("virtio_bus_init: Modern PCI Notify capability not found\n");
+        console_puts_serial("[VIO] Notify capability not found\n");
+        return 0;
+    }
+    
+    virtio_pci_isr_cap = pci_find_capability(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAP_ID_VIRTIO_PCI_ISR);
+    virtio_pci_device_cap = pci_find_capability(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAP_ID_VIRTIO_PCI_DEVICE);
+    
+    uk_pr_info("virtio_bus_init: Found modern PCI capabilities: Common=0x%x, Notify=0x%x, ISR=0x%x, Device=0x%x\n",
+               virtio_pci_common_cap, virtio_pci_notify_cap, virtio_pci_isr_cap, virtio_pci_device_cap);
+    
+    /* Read notify offset multiplier from notify capability (offset 4) */
+    uint32_t notify_cap_data = pci_config_read(virtio_pci_bus, virtio_pci_device, virtio_pci_function, virtio_pci_notify_cap + 4);
+    virtio_pci_notify_offset_multiplier = notify_cap_data >> 16;
+    if (virtio_pci_notify_offset_multiplier == 0) {
+        virtio_pci_notify_offset_multiplier = 2; /* Default */
+    }
+    
+    uk_pr_info("virtio_bus_init: Notify offset multiplier = %u\n", virtio_pci_notify_offset_multiplier);
+    
+        /* Try reading device features from Common capability to verify it works */
+        /* Common capability structure offsets:
+         * 0x00 = DeviceFeaturesSel
+         * 0x04 = DeviceFeatures
+         */
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x00, 0); /* Select low 32 bits */
+        uint32_t features_low = virtio_pci_modern_read32(virtio_pci_common_cap, 0x04);
+    
+    uk_pr_info("virtio_bus_init: Modern PCI features (low) = 0x%x\n", features_low);
+    
+    if (features_low == 0xFFFFFFFF || features_low == 0) {
+        uk_pr_warn("virtio_bus_init: Modern PCI features read invalid, may not work\n");
+        /* Still try it - features might be 0 */
+    }
+    
+    virtio_device_mode = 3; /* Modern PCI mode */
+    uk_pr_info("virtio_bus_init: Detected modern PCI mode\n");
+    return 1;
 }
 
 /* Try to detect and initialize legacy PCI mode */
@@ -547,28 +799,30 @@ void virtio_bus_init(void) {
             asm volatile("" ::: "memory");
         }
         
-        /* CRITICAL: For QEMU 10.2.0, try modern PCI mode first if BAR0 is memory space */
-        /* Legacy PCI with I/O space may have issues with queue state visibility */
-        uint32_t bar0 = pci_read_bar(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0);
-        int try_modern_first = 0;
-        if (bar0 != 0 && bar0 != 0xFFFFFFFF && (bar0 & 0x1) == 0) {
-            /* Memory space BAR - try modern PCI mode first */
-            try_modern_first = 1;
-            virtio_mmio_base = bar0 & ~0xF;
-            uint32_t magic = virtio_mmio_read32(VIRTIO_MMIO_MAGIC_VALUE);
-            if (magic == 0x74726976) {
-                virtio_device_mode = 2; /* Modern MMIO mode */
-                uk_pr_info("virtio_bus_init: Detected modern MMIO mode (preferred for QEMU 10.2.0)\n");
-                virtio_mmio_write8(VIRTIO_MMIO_STATUS, 0);
-                virtio_mmio_write8(VIRTIO_MMIO_STATUS, VIRTIO_CONFIG_STATUS_ACK);
-                /* Skip legacy mode if modern works */
-                goto skip_legacy;
+        /* CRITICAL: For QEMU 10.2.0, try modern PCI mode FIRST */
+        /* Modern PCI uses capability structures and should work better than legacy I/O space */
+        if (try_modern_pci_mode()) {
+            uk_pr_info("virtio_bus_init: Using modern PCI mode (preferred for QEMU 10.2.0)\n");
+            /* Reset device first (write 0 to status via Common capability) */
+            virtio_pci_modern_write8(virtio_pci_common_cap, 0x14, 0); /* Status offset in Common cap */
+            
+            /* Small delay after reset */
+            for (volatile int i = 0; i < 100; i++) {
+                asm volatile("" ::: "memory");
             }
-            virtio_mmio_base = 0;
-        }
-        
-        /* Try legacy PCI mode first (like Unikraft uses) */
-        if (try_legacy_pci_mode()) {
+            
+            /* Set ACK status */
+            virtio_pci_modern_write8(virtio_pci_common_cap, 0x14, VIRTIO_CONFIG_STATUS_ACK);
+            
+            /* Verify ACK was written */
+            uint8_t status = virtio_pci_modern_read8(virtio_pci_common_cap, 0x14);
+            uk_pr_info("virtio_bus_init: Modern PCI status after ACK = 0x%x\n", status);
+            
+            /* Try reading features again after initialization */
+            virtio_pci_modern_write32(virtio_pci_common_cap, 0x00, 0); /* Select low 32 bits */
+            uint32_t features = virtio_pci_modern_read32(virtio_pci_common_cap, 0x04);
+            uk_pr_info("virtio_bus_init: Modern PCI features after init = 0x%x\n", features);
+        } else if (try_legacy_pci_mode()) {
             uk_pr_info("virtio_bus_init: Using legacy PCI mode\n");
             /* Reset device first (write 0 to status) */
             virtio_pci_legacy_write8(VIRTIO_PCI_STATUS, 0);
@@ -592,8 +846,6 @@ void virtio_bus_init(void) {
             /* Try reading features again after initialization */
             uint32_t features = virtio_pci_legacy_read32(VIRTIO_PCI_HOST_FEATURES);
             uk_pr_info("virtio_bus_init: Device features after init = 0x%x\n", features);
-skip_legacy:
-            (void)0; /* Label target */
         } else {
             /* Try modern MMIO mode (only for memory space BARs) */
             uint32_t bar0 = pci_read_bar(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0);
@@ -701,16 +953,154 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         return;
     }
     
-    if (virtio_device_mode == 1) {
+    if (virtio_device_mode == 3 && virtio_pci_common_cap != 0) {
+        /* Modern PCI mode - use Common capability queue registers */
+        /* Common capability structure offsets (within the BAR region it points to):
+         * 0x18: QueueSel
+         * 0x1A: QueueNumMax
+         * 0x1C: QueueNum
+         * 0x1E: QueueReady
+         * 0x24: QueueDesc (low 32 bits)
+         * 0x28: QueueDesc (high 32 bits)
+         * 0x2C: QueueAvail (low 32 bits)
+         * 0x30: QueueAvail (high 32 bits)
+         * 0x34: QueueUsed (low 32 bits)
+         * 0x38: QueueUsed (high 32 bits)
+         */
+        
+        /* Select the queue */
+        virtio_pci_modern_write16(virtio_pci_common_cap, 0x18, queue_id);
+        asm volatile("mfence" ::: "memory");
+        
+        /* Read maximum queue size */
+        uint16_t queue_num_max = virtio_pci_modern_read16(virtio_pci_common_cap, 0x1A);
+        uk_pr_info("virtio: Queue %u (modern PCI): QueueNumMax = 0x%x (%u)\n", queue_id, queue_num_max, queue_num_max);
+        
+        if (queue_num_max == 0) {
+            uk_pr_err("virtio: Queue %u is not available (QueueNumMax = 0)\n", queue_id);
+            return;
+        }
+        
+        if (queue_size > queue_num_max) {
+            uk_pr_warn("virtio: Queue %u size %u exceeds maximum %u, using %u\n",
+                       queue_id, queue_size, queue_num_max, queue_num_max);
+            queue_size = queue_num_max;
+        }
+        
+        /* Set queue size */
+        virtio_pci_modern_write16(virtio_pci_common_cap, 0x1C, queue_size);
+        asm volatile("mfence" ::: "memory");
+        
+        /* Write descriptor ring address (64-bit, split into low/high) */
+        uintptr_t desc_phys = (uintptr_t)desc_addr;
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x24, (uint32_t)(desc_phys & 0xFFFFFFFF));
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x28, (uint32_t)(desc_phys >> 32));
+        asm volatile("mfence" ::: "memory");
+        
+        /* Write available ring address (64-bit) */
+        uintptr_t avail_phys = (uintptr_t)avail_addr;
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x2C, (uint32_t)(avail_phys & 0xFFFFFFFF));
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x30, (uint32_t)(avail_phys >> 32));
+        asm volatile("mfence" ::: "memory");
+        
+        /* Write used ring address (64-bit) */
+        uintptr_t used_phys = (uintptr_t)used_addr;
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x34, (uint32_t)(used_phys & 0xFFFFFFFF));
+        virtio_pci_modern_write32(virtio_pci_common_cap, 0x38, (uint32_t)(used_phys >> 32));
+        asm volatile("mfence" ::: "memory");
+        
+        /* Set queue ready bit */
+        virtio_pci_modern_write16(virtio_pci_common_cap, 0x1E, 1);
+        asm volatile("mfence" ::: "memory");
+        
+        /* Verify queue is ready */
+        uint16_t ready = virtio_pci_modern_read16(virtio_pci_common_cap, 0x1E);
+        uk_pr_info("virtio: Queue %u (modern PCI) registered: desc=0x%lx, avail=0x%lx, used=0x%lx, ready=%u\n",
+                   queue_id, (unsigned long)desc_phys, (unsigned long)avail_phys, (unsigned long)used_phys, ready);
+        
+        if (ready != 1) {
+            uk_pr_warn("virtio: Queue %u ready bit is %u, expected 1\n", queue_id, ready);
+        }
+    } else if (virtio_device_mode == 1) {
         /* Legacy PCI mode - use QUEUE_PFN (page frame number) */
         /* Select the queue */
         virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
+        asm volatile("mfence" ::: "memory");
+        
+        /* Small delay to ensure queue selection is processed */
+        volatile int sel_delay_init = 100;
+        while (sel_delay_init-- > 0);
         
         /* Read queue size */
         uint16_t queue_num = virtio_pci_legacy_read16(VIRTIO_PCI_QUEUE_NUM);
+        
+        /* Log queue number with serial console for debugging */
+        console_puts_serial("[VQ] Queue registration: queue_id=");
+        if (queue_id == 0) {
+            console_puts_serial("0");
+        } else {
+            char qid_str[16];
+            char tmp[16];
+            memset(qid_str, 0, sizeof(qid_str));
+            uint32_t qid_val = queue_id;
+            int pos = 0;
+            int j = 0;
+            while (qid_val > 0) {
+                tmp[j++] = '0' + (qid_val % 10);
+                qid_val /= 10;
+            }
+            for (int k = j - 1; k >= 0; k--) {
+                qid_str[pos++] = tmp[k];
+            }
+            qid_str[pos] = '\0';
+            console_puts_serial(qid_str);
+        }
+        console_puts_serial(", QueueNum=");
+        if (queue_num == 0) {
+            console_puts_serial("0");
+        } else {
+            char qnum_str[16];
+            char tmp[16];
+            memset(qnum_str, 0, sizeof(qnum_str));
+            uint32_t qnum_val = queue_num;
+            int pos = 0;
+            int j = 0;
+            while (qnum_val > 0) {
+                tmp[j++] = '0' + (qnum_val % 10);
+                qnum_val /= 10;
+            }
+            for (int k = j - 1; k >= 0; k--) {
+                qnum_str[pos++] = tmp[k];
+            }
+            qnum_str[pos] = '\0';
+            console_puts_serial(qnum_str);
+        }
+        console_puts_serial("\n");
+        
         uk_pr_info("virtio: Queue %u: QueueNum = 0x%x (%u)\n", queue_id, queue_num, queue_num);
         
         if (queue_num == 0) {
+            console_puts_serial("[VQ] ERROR: Queue ");
+            if (queue_id == 0) {
+                console_puts_serial("0");
+            } else {
+                char qid_str[16];
+                char tmp[16];
+                memset(qid_str, 0, sizeof(qid_str));
+                uint32_t qid_val = queue_id;
+                int pos = 0;
+                int j = 0;
+                while (qid_val > 0) {
+                    tmp[j++] = '0' + (qid_val % 10);
+                    qid_val /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    qid_str[pos++] = tmp[k];
+                }
+                qid_str[pos] = '\0';
+                console_puts_serial(qid_str);
+            }
+            console_puts_serial(" is not available (QueueNum = 0), cannot register!\n");
             uk_pr_err("virtio: Queue %u is not available (QueueNum = 0)\n", queue_id);
             return;
         }
@@ -728,13 +1118,158 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         uint32_t pfn = desc_phys >> 12; /* 4KB pages */
         
         /* Write PFN to register - this activates the queue */
+        /* CRITICAL: Queue should already be selected from QueueNum read above, but re-select to be sure */
+        virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
+        asm volatile("mfence" ::: "memory");
+        
+        /* Small delay to ensure queue selection is processed */
+        volatile int sel_delay = 200;
+        while (sel_delay-- > 0);
+        
+        /* Verify queue is still selected by reading QueueNum again */
+        uint16_t queue_num_verify = virtio_pci_legacy_read16(VIRTIO_PCI_QUEUE_NUM);
+        if (queue_num_verify != queue_num) {
+            console_puts_serial("[VQ] WARNING: Queue selection lost! QueueNum changed from ");
+            /* Log queue_num */
+            if (queue_num == 0) {
+                console_puts_serial("0");
+            } else {
+                char qnum_str[16];
+                char tmp[16];
+                memset(qnum_str, 0, sizeof(qnum_str));
+                uint32_t qnum_val = queue_num;
+                int pos = 0;
+                int j = 0;
+                while (qnum_val > 0) {
+                    tmp[j++] = '0' + (qnum_val % 10);
+                    qnum_val /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    qnum_str[pos++] = tmp[k];
+                }
+                qnum_str[pos] = '\0';
+                console_puts_serial(qnum_str);
+            }
+            console_puts_serial(" to ");
+            /* Log queue_num_verify */
+            if (queue_num_verify == 0) {
+                console_puts_serial("0");
+            } else {
+                char qnum_str[16];
+                char tmp[16];
+                memset(qnum_str, 0, sizeof(qnum_str));
+                uint32_t qnum_val = queue_num_verify;
+                int pos = 0;
+                int j = 0;
+                while (qnum_val > 0) {
+                    tmp[j++] = '0' + (qnum_val % 10);
+                    qnum_val /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    qnum_str[pos++] = tmp[k];
+                }
+                qnum_str[pos] = '\0';
+                console_puts_serial(qnum_str);
+            }
+            console_puts_serial(", re-selecting queue...\n");
+            /* Re-select queue */
+            virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
+            asm volatile("mfence" ::: "memory");
+            sel_delay = 200;
+            while (sel_delay-- > 0);
+        }
+        
+        console_puts_serial("[VQ] Writing PFN=0x");
+        /* Convert pfn to hex */
+        if (pfn == 0) {
+            console_puts_serial("0");
+        } else {
+            char pfn_hex[16];
+            uint32_t val = pfn;
+            int pos = 0;
+            for (int i = 7; i >= 0; i--) {
+                uint8_t nibble = (val >> (i * 4)) & 0xF;
+                pfn_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+            }
+            pfn_hex[pos] = '\0';
+            console_puts_serial(pfn_hex);
+        }
+        console_puts_serial(" to queue ");
+        if (queue_id == 0) {
+            console_puts_serial("0");
+        } else {
+            char qid_str[16];
+            char tmp[16];
+            memset(qid_str, 0, sizeof(qid_str));
+            uint32_t qid_val = queue_id;
+            int pos = 0;
+            int j = 0;
+            while (qid_val > 0) {
+                tmp[j++] = '0' + (qid_val % 10);
+                qid_val /= 10;
+            }
+            for (int k = j - 1; k >= 0; k--) {
+                qid_str[pos++] = tmp[k];
+            }
+            qid_str[pos] = '\0';
+            console_puts_serial(qid_str);
+        }
+        console_puts_serial("\n");
+        
         virtio_pci_legacy_write32(VIRTIO_PCI_QUEUE_PFN, pfn);
         
-        /* Memory barrier to ensure PFN write is visible */
-        asm volatile("" ::: "memory");
+        /* Full memory barrier to ensure PFN write is visible to QEMU */
+        asm volatile("mfence" ::: "memory");
+        
+        /* Small delay to let QEMU process the PFN write */
+        volatile int pfn_delay = 300;
+        while (pfn_delay-- > 0);
+        
+        /* Re-select queue before reading PFN back (queue selection might have been lost) */
+        virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
+        asm volatile("mfence" ::: "memory");
+        sel_delay = 200;
+        while (sel_delay-- > 0);
         
         /* Verify queue is activated by reading PFN back */
         uint32_t pfn_read = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
+        
+        console_puts_serial("[VQ] Read back PFN=0x");
+        /* Convert pfn_read to hex */
+        if (pfn_read == 0) {
+            console_puts_serial("0");
+        } else {
+            char pfn_read_hex[16];
+            uint32_t val = pfn_read;
+            int pos = 0;
+            for (int i = 7; i >= 0; i--) {
+                uint8_t nibble = (val >> (i * 4)) & 0xF;
+                pfn_read_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+            }
+            pfn_read_hex[pos] = '\0';
+            console_puts_serial(pfn_read_hex);
+        }
+        console_puts_serial(" from queue ");
+        if (queue_id == 0) {
+            console_puts_serial("0");
+        } else {
+            char qid_str[16];
+            char tmp[16];
+            memset(qid_str, 0, sizeof(qid_str));
+            uint32_t qid_val = queue_id;
+            int pos = 0;
+            int j = 0;
+            while (qid_val > 0) {
+                tmp[j++] = '0' + (qid_val % 10);
+                qid_val /= 10;
+            }
+            for (int k = j - 1; k >= 0; k--) {
+                qid_str[pos++] = tmp[k];
+            }
+            qid_str[pos] = '\0';
+            console_puts_serial(qid_str);
+        }
+        console_puts_serial("\n");
         
         /* CRITICAL: Verify descriptor address is page-aligned for legacy PCI */
         /* QEMU uses PFN * 4096 to access descriptor table, so it must be page-aligned */
@@ -821,7 +1356,219 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             pfn_read_hex[pos] = '\0';
             console_puts_serial(pfn_read_hex);
         }
+        
+        /* CRITICAL: Log calculated available and used ring addresses for QEMU */
+        /* In legacy PCI virtio, QEMU calculates ring addresses from descriptor address */
+        /* IMPORTANT: QEMU uses the actual queue size (queue_size, which should match QueueNum in legacy PCI) */
+        /* After the fix above, queue_size should equal queue_num in legacy PCI mode */
+        /* The vring layout is: desc -> avail -> used (aligned) */
+        uintptr_t avail_calc = desc_phys + (sizeof(struct vring_desc) * queue_size);
+        uintptr_t avail_size = sizeof(__u16) * (3 + queue_size);  /* flags + idx + ring[] + used_event */
+        uintptr_t used_calc = avail_calc + avail_size;
+        /* CRITICAL: Used ring must be aligned to PAGE_SIZE (4096) to match virtqueue_create alignment */
+        /* vring_init uses the align parameter passed to virtqueue_create, which is 4096 */
+        uintptr_t align_value = 4096;  /* PAGE_SIZE - matches virtio_vqueue_setup alignment */
+        used_calc = (used_calc + align_value - 1) & ~(align_value - 1);
+        
+        /* Verify queue_size matches queue_num - if not, there will be an address mismatch! */
+        if (queue_size != queue_num) {
+            console_puts_serial("[VQ] CRITICAL WARNING: queue_size (");
+            /* Log queue_size */
+            if (queue_size == 0) {
+                console_puts_serial("0");
+            } else {
+                char qsize_str[16];
+                char tmp[16];
+                memset(qsize_str, 0, sizeof(qsize_str));
+                uint32_t qsize_val = queue_size;
+                int pos = 0;
+                int j = 0;
+                while (qsize_val > 0) {
+                    tmp[j++] = '0' + (qsize_val % 10);
+                    qsize_val /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    qsize_str[pos++] = tmp[k];
+                }
+                qsize_str[pos] = '\0';
+                console_puts_serial(qsize_str);
+            }
+            console_puts_serial(") != QueueNum (");
+            /* Log queue_num */
+            if (queue_num == 0) {
+                console_puts_serial("0");
+            } else {
+                char qnum_str[16];
+                char tmp[16];
+                memset(qnum_str, 0, sizeof(qnum_str));
+                uint32_t qnum_val = queue_num;
+                int pos = 0;
+                int j = 0;
+                while (qnum_val > 0) {
+                    tmp[j++] = '0' + (qnum_val % 10);
+                    qnum_val /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    qnum_str[pos++] = tmp[k];
+                }
+                qnum_str[pos] = '\0';
+                console_puts_serial(qnum_str);
+            }
+            console_puts_serial(")! QEMU may calculate wrong addresses!\n");
+            uk_pr_err("virtio: Queue %u size mismatch! queue_size=%u, QueueNum=%u. QEMU may calculate wrong ring addresses!\n",
+                      queue_id, queue_size, queue_num);
+        }
+        
+        console_puts_serial(", avail_calc=0x");
+        char avail_hex[16];
+        val = avail_calc;
+        pos = 0;
+        for (int i = 15; i >= 0; i--) {
+            uint8_t nibble = (val >> (i * 4)) & 0xF;
+            avail_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+        }
+        avail_hex[pos] = '\0';
+        console_puts_serial(avail_hex);
+        
+        console_puts_serial(", used_calc=0x");
+        char used_hex[16];
+        val = used_calc;
+        pos = 0;
+        for (int i = 15; i >= 0; i--) {
+            uint8_t nibble = (val >> (i * 4)) & 0xF;
+            used_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+        }
+        used_hex[pos] = '\0';
+        console_puts_serial(used_hex);
+        
+        /* CRITICAL: Verify calculated addresses match actual addresses */
+        /* In legacy PCI, we only pass desc_addr, but we should verify our calculation is correct */
+        uintptr_t avail_actual = (uintptr_t)avail_addr;
+        uintptr_t used_actual = (uintptr_t)used_addr;
+        
+        console_puts_serial(", avail_actual=0x");
+        char avail_act_hex[16];
+        val = avail_actual;
+        pos = 0;
+        for (int i = 15; i >= 0; i--) {
+            uint8_t nibble = (val >> (i * 4)) & 0xF;
+            avail_act_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+        }
+        avail_act_hex[pos] = '\0';
+        console_puts_serial(avail_act_hex);
+        
+        console_puts_serial(", used_actual=0x");
+        char used_act_hex[16];
+        val = used_actual;
+        pos = 0;
+        for (int i = 15; i >= 0; i--) {
+            uint8_t nibble = (val >> (i * 4)) & 0xF;
+            used_act_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+        }
+        used_act_hex[pos] = '\0';
+        console_puts_serial(used_act_hex);
         console_puts_serial("\n");
+        
+        /* Verify addresses match - if they don't, QEMU will calculate wrong addresses! */
+        if (avail_calc != avail_actual) {
+            console_puts_serial("[VQ] CRITICAL ERROR: Available ring address mismatch! QEMU will use wrong address!\n");
+            console_puts_serial("[VQ]   Calculated (what QEMU will use): 0x");
+            console_puts_serial(avail_hex);
+            console_puts_serial("\n");
+            console_puts_serial("[VQ]   Actual (what we have): 0x");
+            console_puts_serial(avail_act_hex);
+            console_puts_serial("\n");
+            uk_pr_err("virtio: Available ring address mismatch! QEMU calculated 0x%lx, actual 0x%lx\n",
+                      avail_calc, avail_actual);
+        }
+        
+        if (used_calc != used_actual) {
+            console_puts_serial("[VQ] CRITICAL ERROR: Used ring address mismatch! QEMU will use wrong address!\n");
+            console_puts_serial("[VQ]   Calculated (what QEMU will use): 0x");
+            console_puts_serial(used_hex);
+            console_puts_serial("\n");
+            console_puts_serial("[VQ]   Actual (what we have): 0x");
+            console_puts_serial(used_act_hex);
+            console_puts_serial("\n");
+            uk_pr_err("virtio: Used ring address mismatch! QEMU calculated 0x%lx, actual 0x%lx\n",
+                      used_calc, used_actual);
+        }
+        
+        /* CRITICAL: Verify PFN was written correctly */
+        if (pfn_read != pfn) {
+            console_puts_serial("[VQ] CRITICAL ERROR: PFN write failed! Wrote 0x");
+            char pfn_write_hex[16];
+            val = pfn;
+            pos = 0;
+            for (int i = 7; i >= 0; i--) {
+                uint8_t nibble = (val >> (i * 4)) & 0xF;
+                pfn_write_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+            }
+            pfn_write_hex[pos] = '\0';
+            console_puts_serial(pfn_write_hex);
+            console_puts_serial(", read back 0x");
+            if (pfn_read == 0) {
+                console_puts_serial("0");
+            } else {
+                char pfn_read_hex[16];
+                val = pfn_read;
+                pos = 0;
+                for (int i = 7; i >= 0; i--) {
+                    uint8_t nibble = (val >> (i * 4)) & 0xF;
+                    pfn_read_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+                }
+                pfn_read_hex[pos] = '\0';
+                console_puts_serial(pfn_read_hex);
+            }
+            console_puts_serial("\n");
+            uk_pr_err("virtio: Queue %u PFN write failed! Wrote 0x%x, read back 0x%x\n",
+                      queue_id, pfn, pfn_read);
+            
+            /* Try one more time with explicit queue selection */
+            console_puts_serial("[VQ] Retrying PFN write with explicit queue selection...\n");
+            virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
+            asm volatile("mfence" ::: "memory");
+            sel_delay = 200;
+            while (sel_delay-- > 0);
+            virtio_pci_legacy_write32(VIRTIO_PCI_QUEUE_PFN, pfn);
+            asm volatile("mfence" ::: "memory");
+            pfn_delay = 300;
+            while (pfn_delay-- > 0);
+            virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
+            asm volatile("mfence" ::: "memory");
+            sel_delay = 200;
+            while (sel_delay-- > 0);
+            pfn_read = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
+            if (pfn_read == pfn) {
+                console_puts_serial("[VQ] Retry succeeded! PFN now correctly set to 0x");
+                char pfn_retry_hex[16];
+                val = pfn_read;
+                pos = 0;
+                for (int i = 7; i >= 0; i--) {
+                    uint8_t nibble = (val >> (i * 4)) & 0xF;
+                    pfn_retry_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+                }
+                pfn_retry_hex[pos] = '\0';
+                console_puts_serial(pfn_retry_hex);
+                console_puts_serial("\n");
+            } else {
+                console_puts_serial("[VQ] Retry failed! PFN still 0x");
+                if (pfn_read == 0) {
+                    console_puts_serial("0");
+                } else {
+                    char pfn_retry_hex[16];
+                    val = pfn_read;
+                    pos = 0;
+                    for (int i = 7; i >= 0; i--) {
+                        uint8_t nibble = (val >> (i * 4)) & 0xF;
+                        pfn_retry_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
+                    }
+                    pfn_retry_hex[pos] = '\0';
+                    console_puts_serial(pfn_retry_hex);
+                }
+                console_puts_serial("\n");
+            }
+        }
         
         if (!is_page_aligned) {
             console_puts_serial("[VQ] CRITICAL ERROR: Descriptor address is NOT page-aligned!\n");
@@ -846,10 +1593,6 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             qemu_addr_hex[pos] = '\0';
             console_puts_serial(qemu_addr_hex);
             console_puts_serial(" bytes)\n");
-        }
-        
-        if (pfn_read != pfn) {
-            console_puts_serial("[VQ] WARNING: PFN mismatch! QEMU may be using wrong PFN!\n");
         }
         
         /* Also log with uk_pr_info for compatibility */

@@ -100,8 +100,10 @@ volatile int netdev_packet_received = 0;
 
 /* Network interrupt handler - called when packet arrives */
 static void network_interrupt_handler(void) {
-    /* Flag is set by uk_netdev_drv_rx_event() */
-    /* This just ensures the flag is visible */
+    /* Set flag to indicate packet received - this will be checked in main loop */
+    netdev_packet_received = 1;
+    /* Memory barrier to ensure flag is visible */
+    asm volatile("" ::: "memory");
 }
 
 /* Dummy allocator pointer (uk_alloc is opaque, we just need a non-NULL pointer) */
@@ -579,6 +581,15 @@ static int handle_arp_packet(struct uk_netbuf *pkt) {
     memcpy(tmp_mac, eth->dst, 6);
     memcpy(eth->dst, eth->src, 6);
     memcpy(eth->src, hwaddr->addr_bytes, 6);  /* Our MAC */
+    
+    /* When we received this packet, the driver moved pkt->data forward to remove the virtio header */
+    /* For transmission, we need to prepend space for the virtio header using uk_netbuf_header */
+    /* Use POSITIVE value to prepend (move data pointer backward) */
+    console_puts_serial("[ARP] Prepending virtio header space for ARP reply\n");
+    if (uk_netbuf_header(pkt, 16) != 1) {
+        console_puts_serial("[ARP] Failed to prepend virtio header space\n");
+        return 0;
+    }
     
     /* Send ARP reply */
     if (netdev) {
@@ -1266,15 +1277,27 @@ static int echo_udp_packet(struct uk_netbuf *pkt) {
     /* Recalculate UDP checksum (simplified - set to 0 for now) */
     udp->checksum = 0;
     
-    /* Note: The virtio-net driver will handle moving pkt->data back to prepend the virtio header */
-    /* When we received this packet, the driver moved pkt->data forward to remove the virtio header */
-    /* The driver's xmit function will move it back automatically - we just need to ensure */
-    /* the packet data (Ethernet frame) is valid, which it is since we modified it in place */
+    /* Allocate a new buffer for the echo response (don't reuse RX buffer) */
+    /* This avoids issues with buffer layout when reusing RX buffers for TX */
+    console_puts_serial("[DEBUG] Allocating new buffer for echo response\n");
+    struct uk_netbuf *echo_pkt = uk_netbuf_alloc(pkt->len + 16);
+    if (!echo_pkt) {
+        console_puts_serial("[ERROR] Failed to allocate echo packet buffer\n");
+        return 0;
+    }
     
-    console_puts_serial("[DEBUG] Attempting to send echoed packet\n");
+    /* Position data pointer 16 bytes into buffer (space for virtio header) */
+    echo_pkt->data = (char *)echo_pkt->data + 16;
+    echo_pkt->len = pkt->len;
+    
+    /* Copy the entire Ethernet frame (with all our modifications) */
+    memcpy(echo_pkt->data, pkt->data, pkt->len);
+    
+    console_puts_serial("[DEBUG] Copied packet data to new buffer, attempting to send\n");
     /* Send the echoed packet using uk_netdev_tx_one */
+    /* The virtio driver will prepend the virtio header automatically */
     if (netdev) {
-        int ret = uk_netdev_tx_one(netdev, 0, pkt);
+        int ret = uk_netdev_tx_one(netdev, 0, echo_pkt);
         console_puts_serial("[DEBUG] uk_netdev_tx_one returned: ");
         n = ret;
         i = 0;
@@ -1323,13 +1346,15 @@ static int echo_udp_packet(struct uk_netbuf *pkt) {
             err_buf[err_i] = '\0';
             console_puts_serial(err_buf);
             console_puts_serial("\n");
+            uk_netbuf_free(echo_pkt);
             return 0;
         } else {
             console_puts_serial("[SUCCESS] Packet sent successfully\n");
-            return 1; /* Packet sent, driver takes ownership */
+            return 1; /* Packet sent, driver takes ownership of echo_pkt */
         }
     } else {
         console_puts_serial("[ERROR] Network device is NULL\n");
+        uk_netbuf_free(echo_pkt);
     }
     return 0; /* Packet not sent */
 }
@@ -1685,8 +1710,14 @@ static int echo_tcp_packet(struct uk_netbuf *pkt) {
     /* One's complement */
     tcp->checksum = htons(~tcp_checksum);
     
-    /* Note: The virtio-net driver will handle moving pkt->data back to prepend the virtio header */
-    /* The driver's xmit function will move it back automatically */
+    /* When we received this packet, the driver moved pkt->data forward to remove the virtio header */
+    /* For transmission, we need to prepend space for the virtio header using uk_netbuf_header */
+    /* Use POSITIVE value to prepend (move data pointer backward) */
+    console_puts_serial("[DEBUG] Prepending virtio header space for TCP echo transmission\n");
+    if (uk_netbuf_header(pkt, 16) != 1) {
+        console_puts_serial("[ERROR] Failed to prepend virtio header space for TCP echo\n");
+        return 0;
+    }
     
     /* Send the echoed packet */
     if (netdev) {
@@ -1897,6 +1928,15 @@ void app_main(void) {
         return;
     }
     console_puts_serial("[DEBUG] Network device started successfully\n");
+    
+    /* Enable RX interrupts so we get notified when packets arrive */
+    console_puts_serial("[DEBUG] Enabling RX interrupts...\n");
+    ret = uk_netdev_rxq_intr_enable(netdev, 0);  /* queue_id is 0, not a pointer */
+    if (ret != 0) {
+        console_puts_serial("[WARNING] Failed to enable RX interrupts, will use polling only\n");
+    } else {
+        console_puts_serial("[DEBUG] RX interrupts enabled successfully\n");
+    }
     
     /* Verify device state */
     console_puts_serial("[DEBUG] Network interface is UP and ready\n");
@@ -2261,8 +2301,10 @@ void app_main(void) {
     console_puts_serial("\nThe IP stack is working if you see 'Echoed UDP packet' above.\n");
     console_puts_serial("To fully test network echo, use TAP networking or test from another guest.\n\n");
     
-    /* Register network interrupt handler */
-    register_network_interrupt_handler(network_interrupt_handler);
+    /* Register network interrupt handler - but delay it to avoid interrupt storm */
+    /* First, start the main loop, then register interrupts */
+    console_puts_serial("[DEBUG] Skipping interrupt registration for now - will use polling\n");
+    console_puts_serial("[DEBUG] Interrupts can be registered later if needed\n");
     
     console_puts_serial("[INFO] Entering hybrid interrupt/polling receive loop\n");
     console_puts_serial("[INFO] Network device ready, using interrupts with polling fallback...\n");
@@ -2280,21 +2322,311 @@ void app_main(void) {
     uint32_t loop_iterations = 0;
     
     /* Main loop - receive and echo packets */
+    console_puts_serial("[LOOP] Entering main while(1) loop...\n");
     while (1) {
         loop_iterations++;
         int packet_processed = 0;
         
-        /* Check for interrupt signal first */
+        /* ALWAYS log first iteration to verify loop is running */
+        if (loop_iterations == 1) {
+            console_puts_serial("[LOOP] First iteration - loop is running!\n");
+            console_puts_serial("[TEST] IMMEDIATELY attempting to send test packet on first iteration...\n");
+            
+            /* Send test packet immediately on first iteration */
+            if (netdev) {
+                const struct uk_hwaddr *hwaddr = uk_netdev_hwaddr_get(netdev);
+                if (hwaddr) {
+                    struct uk_netbuf *test_pkt;
+                    int eth_len = sizeof(struct eth_hdr);
+                    int ip_len = sizeof(struct ip_hdr);
+                    int udp_len = sizeof(struct udp_hdr);
+                    int payload_len = 10;
+                    int total_len = eth_len + ip_len + udp_len + payload_len;
+                    uint8_t broadcast_mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+                    
+                    test_pkt = uk_netbuf_alloc(total_len + 16);
+                    if (test_pkt) {
+                        test_pkt->data = (char *)test_pkt->data + 16;
+                        test_pkt->len = total_len;
+                        
+                        struct eth_hdr *eth = (struct eth_hdr *)test_pkt->data;
+                        memcpy(eth->dst, broadcast_mac, 6);
+                        memcpy(eth->src, hwaddr->addr_bytes, 6);
+                        eth->type = htons(ETH_TYPE_IP);
+                        
+                        struct ip_hdr *ip = (struct ip_hdr *)(test_pkt->data + eth_len);
+                        ip->version_ihl = 0x45;
+                        ip->tos = 0;
+                        ip->total_len = htons(ip_len + udp_len + payload_len);
+                        ip->id = htons(0);
+                        ip->frag_off = 0;
+                        ip->ttl = 64;
+                        ip->protocol = IP_PROTO_UDP;
+                        ip->checksum = 0;
+                        ip->src_addr = htonl(GUEST_IP_HOST);
+                        ip->dst_addr = htonl(0xC0A864FF);
+                        
+                        struct udp_hdr *udp = (struct udp_hdr *)(test_pkt->data + eth_len + ip_len);
+                        udp->src_port = htons(8080);
+                        udp->dst_port = htons(8080);
+                        udp->len = htons(udp_len + payload_len);
+                        udp->checksum = 0;
+                        
+                        char *payload = (char *)(test_pkt->data + eth_len + ip_len + udp_len);
+                        memcpy(payload, "TESTPACKET", payload_len);
+                        
+                        int ret = uk_netdev_tx_one(netdev, 0, test_pkt);
+                        if (ret < 0) {
+                            console_puts_serial("[TEST] FAILED to send test packet on first iteration, ret=");
+                            char ret_buf[16];
+                            memset(ret_buf, 0, sizeof(ret_buf));
+                            int ret_val = -ret;
+                            uint32_t ret_n = ret_val;
+                            int ret_i = 0;
+                            if (ret_n == 0) {
+                                ret_buf[ret_i++] = '0';
+                            } else {
+                                char tmp[16];
+                                int j = 0;
+                                while (ret_n > 0) {
+                                    tmp[j++] = '0' + (ret_n % 10);
+                                    ret_n /= 10;
+                                }
+                                for (int k = j - 1; k >= 0; k--) {
+                                    ret_buf[ret_i++] = tmp[k];
+                                }
+                            }
+                            ret_buf[ret_i] = '\0';
+                            console_puts_serial(ret_buf);
+                            console_puts_serial("\n");
+                            uk_netbuf_free(test_pkt);
+                        } else {
+                            console_puts_serial("[TEST] SUCCESS: Test packet sent on first iteration!\n");
+                        }
+                    } else {
+                        console_puts_serial("[TEST] ERROR: Failed to allocate test packet on first iteration\n");
+                    }
+                } else {
+                    console_puts_serial("[TEST] ERROR: Could not get MAC address on first iteration\n");
+                }
+            } else {
+                console_puts_serial("[TEST] ERROR: netdev is NULL on first iteration\n");
+            }
+        }
+        
+        /* Log first few iterations to verify loop is running */
+        if (loop_iterations <= 10 || loop_iterations % 10000 == 0) {
+            console_puts_serial("[LOOP] Iteration ");
+            char iter_buf[16];
+            memset(iter_buf, 0, sizeof(iter_buf));
+            uint32_t iter_n = loop_iterations;
+            int iter_i = 0;
+            if (iter_n == 0) {
+                iter_buf[iter_i++] = '0';
+            } else {
+                char tmp[16];
+                int j = 0;
+                while (iter_n > 0) {
+                    tmp[j++] = '0' + (iter_n % 10);
+                    iter_n /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    iter_buf[iter_i++] = tmp[k];
+                }
+            }
+            iter_buf[iter_i] = '\0';
+            console_puts_serial(iter_buf);
+            console_puts_serial("\n");
+        }
+        
+        /* TEST: Send periodic test packets to verify TX works - DO THIS FIRST */
+        /* Send a UDP packet on first iteration and every 10 iterations for immediate testing */
+        if (loop_iterations == 1 || loop_iterations % 10 == 0) {
+            console_puts_serial("[TEST] ATTEMPTING to send test packet (iter=");
+            char iter_buf[16];
+            memset(iter_buf, 0, sizeof(iter_buf));
+            uint32_t iter_n = loop_iterations;
+            int iter_i = 0;
+            if (iter_n == 0) {
+                iter_buf[iter_i++] = '0';
+            } else {
+                char tmp[16];
+                int j = 0;
+                while (iter_n > 0) {
+                    tmp[j++] = '0' + (iter_n % 10);
+                    iter_n /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    iter_buf[iter_i++] = tmp[k];
+                }
+            }
+            iter_buf[iter_i] = '\0';
+            console_puts_serial(iter_buf);
+            console_puts_serial(") to verify TX works...\n");
+            
+            /* Send to broadcast address 192.168.100.255:8080 */
+            struct uk_netbuf *test_pkt;
+            struct eth_hdr *eth;
+            struct ip_hdr *ip;
+            struct udp_hdr *udp;
+            int eth_len = sizeof(struct eth_hdr);
+            int ip_len = sizeof(struct ip_hdr);
+            int udp_len = sizeof(struct udp_hdr);
+            int payload_len = 10;
+            int total_len = eth_len + ip_len + udp_len + payload_len;
+            const struct uk_hwaddr *hwaddr;
+            uint8_t broadcast_mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+            
+            if (!netdev) {
+                console_puts_serial("[TEST] ERROR: netdev is NULL, cannot send test packet\n");
+            } else if (!(hwaddr = uk_netdev_hwaddr_get(netdev))) {
+                console_puts_serial("[TEST] ERROR: Could not get MAC address, cannot send test packet\n");
+            } else {
+                test_pkt = uk_netbuf_alloc(total_len + 16);
+                if (!test_pkt) {
+                    console_puts_serial("[TEST] ERROR: Failed to allocate test packet buffer\n");
+                } else {
+                    test_pkt->data = (char *)test_pkt->data + 16;
+                    test_pkt->len = total_len;
+                    
+                    eth = (struct eth_hdr *)test_pkt->data;
+                    memcpy(eth->dst, broadcast_mac, 6);
+                    memcpy(eth->src, hwaddr->addr_bytes, 6);
+                    eth->type = htons(ETH_TYPE_IP);
+                    
+                    ip = (struct ip_hdr *)(test_pkt->data + eth_len);
+                    ip->version_ihl = 0x45;
+                    ip->tos = 0;
+                    ip->total_len = htons(ip_len + udp_len + payload_len);
+                    ip->id = htons(0);
+                    ip->frag_off = 0;
+                    ip->ttl = 64;
+                    ip->protocol = IP_PROTO_UDP;
+                    ip->checksum = 0;
+                    ip->src_addr = htonl(GUEST_IP_HOST);  /* 192.168.100.2 */
+                    ip->dst_addr = htonl(0xC0A864FF);  /* 192.168.100.255 (broadcast) */
+                    ip->checksum = 0;  /* Simplified - no checksum calculation */
+                    
+                    udp = (struct udp_hdr *)(test_pkt->data + eth_len + ip_len);
+                    udp->src_port = htons(8080);
+                    udp->dst_port = htons(8080);
+                    udp->len = htons(udp_len + payload_len);
+                    udp->checksum = 0;
+                    
+                    char *payload = (char *)(test_pkt->data + eth_len + ip_len + udp_len);
+                    memcpy(payload, "TESTPACKET", payload_len);
+                    
+                    int ret = uk_netdev_tx_one(netdev, 0, test_pkt);
+                    if (ret < 0) {
+                        console_puts_serial("[TEST] Failed to send test packet\n");
+                        uk_netbuf_free(test_pkt);
+                    } else {
+                        console_puts_serial("[TEST] Test packet sent successfully\n");
+                    }
+                }
+            }
+        }
+        
+        /* Check for interrupt signal first - process packets when interrupt arrives */
         if (netdev_packet_received) {
             interrupt_count++;
             netdev_packet_received = 0;  /* Clear flag */
             console_puts_serial("[IRQ] Interrupt received, processing packets...\n");
-            packet_processed = 1;
+            
+            /* CRITICAL: Driver requires interrupts to be disabled when calling rx_one */
+            /* Disable interrupts before processing packets */
+            uk_netdev_rxq_intr_disable(netdev, 0);
+            
+            struct uk_netbuf *pkt = NULL;
+            int ret;
+            
+            /* Process all available packets */
+            while (1) {
+                pkt = NULL;
+                ret = uk_netdev_rx_one(netdev, 0, &pkt);
+                
+                if (ret < 0) {
+                    if (ret == -EAGAIN) {
+                        /* No more packets */
+                        break;
+                    }
+                    /* Error - log and break */
+                    console_puts_serial("[ERROR] uk_netdev_rx_one returned error in interrupt handler\n");
+                    break;
+                } else if (ret == 0) {
+                    /* No packet available */
+                    break;
+                } else if (pkt != NULL) {
+                    /* Packet received! Process it */
+                    packet_processed = 1;
+                    console_puts_serial("[RX] *** PACKET RECEIVED (INTERRUPT) *** len=");
+                    char len_buf[16];
+                    memset(len_buf, 0, sizeof(len_buf));
+                    uint32_t n = pkt->len;
+                    int i = 0;
+                    if (n == 0) {
+                        len_buf[i++] = '0';
+                    } else {
+                        char tmp[16];
+                        int j = 0;
+                        while (n > 0) {
+                            tmp[j++] = '0' + (n % 10);
+                            n /= 10;
+                        }
+                        for (int k = j - 1; k >= 0; k--) {
+                            len_buf[i++] = tmp[k];
+                        }
+                    }
+                    len_buf[i] = '\0';
+                    console_puts_serial(len_buf);
+                    console_puts_serial("\n");
+                    
+                    /* Process the packet using the existing packet processing code */
+                    int was_sent = 0;
+                    if (pkt->len >= sizeof(struct eth_hdr)) {
+                        struct eth_hdr *eth_check = (struct eth_hdr *)pkt->data;
+                        uint16_t eth_type = ntohs(eth_check->type);
+                        
+                        if (eth_type == ETH_TYPE_ARP) {
+                            was_sent = handle_arp_packet(pkt);
+                            if (was_sent) {
+                                continue; /* Handler took ownership */
+                            } else {
+                                uk_netbuf_free(pkt);
+                                continue;
+                            }
+                        } else if (eth_type == ETH_TYPE_IP && pkt->len >= sizeof(struct eth_hdr) + sizeof(struct ip_hdr)) {
+                            struct ip_hdr *ip_check = (struct ip_hdr *)(pkt->data + sizeof(struct eth_hdr));
+                            
+                            if (ip_check->protocol == IP_PROTO_UDP) {
+                                was_sent = echo_udp_packet(pkt);
+                            } else if (ip_check->protocol == IP_PROTO_TCP) {
+                                was_sent = echo_tcp_packet(pkt);
+                            }
+                        }
+                    }
+                    
+                    if (!was_sent) {
+                        uk_netbuf_free(pkt);
+                    }
+                    
+                    /* Check if there are more packets */
+                    if (!(ret & UK_NETDEV_STATUS_MORE)) {
+                        break;
+                    }
+                } else {
+                    /* ret > 0 but pkt is NULL - shouldn't happen, but break */
+                    break;
+                }
+            }
+            
+            /* Re-enable interrupts after processing packets */
+            uk_netdev_rxq_intr_enable(netdev, 0);
         }
         
+        /* Also poll occasionally as fallback */
         /* Process all available packets using polling.
-         * Note: The virtio-net driver requires interrupts to be disabled when calling rx_one.
-         * We disable interrupts before polling and the driver manages them internally.
+         * CRITICAL: Driver requires interrupts to be disabled when calling rx_one
          */
         /* Ensure interrupts are disabled before polling (driver requirement) */
         uk_netdev_rxq_intr_disable(netdev, 0);
@@ -2366,8 +2698,9 @@ void app_main(void) {
             
             ret = uk_netdev_rx_one(netdev, 0, &pkt);
             
-            /* Debug: log what uk_netdev_rx_one returns - print periodically to see pattern */
-            if (loop_iterations <= 100 && (loop_iterations % 10 == 0 || ret != 0)) {
+            /* Debug: log what uk_netdev_rx_one returns - ALWAYS log to see what's happening */
+            /* Log every call to see packet reception */
+            if (1) {  /* Always log to debug */
                 console_puts_serial("[DEBUG] Iter ");
                 char iter_str[16];
                 memset(iter_str, 0, sizeof(iter_str));
@@ -2488,7 +2821,35 @@ void app_main(void) {
                 /* ret > 0 - check if we got a packet */
                 /* The driver returns a status value - check if SUCCESS bit is set AND pkt is non-NULL */
                 /* Both conditions must be true for a valid packet */
-                if ((ret & UK_NETDEV_STATUS_SUCCESS) && pkt != NULL) {
+                console_puts_serial("[DEBUG] ret > 0, checking packet: ret=");
+                char ret_debug_buf[32];
+                memset(ret_debug_buf, 0, sizeof(ret_debug_buf));
+                uint32_t ret_debug_n = ret;
+                int ret_debug_i = 0;
+                if (ret_debug_n == 0) {
+                    ret_debug_buf[ret_debug_i++] = '0';
+                } else {
+                    char tmp[32];
+                    int j = 0;
+                    while (ret_debug_n > 0) {
+                        tmp[j++] = '0' + (ret_debug_n % 10);
+                        ret_debug_n /= 10;
+                    }
+                    for (int k = j - 1; k >= 0; k--) {
+                        ret_debug_buf[ret_debug_i++] = tmp[k];
+                    }
+                }
+                ret_debug_buf[ret_debug_i] = '\0';
+                console_puts_serial(ret_debug_buf);
+                console_puts_serial(", SUCCESS bit=");
+                console_puts_serial((ret & UK_NETDEV_STATUS_SUCCESS) ? "1" : "0");
+                console_puts_serial(", pkt=");
+                console_puts_serial(pkt != NULL ? "non-NULL" : "NULL");
+                console_puts_serial("\n");
+                
+                /* Check if we have a packet - if pkt is non-NULL, we have a packet to process */
+                /* The SUCCESS bit should be set, but check pkt directly as the source of truth */
+                if (pkt != NULL) {
                     /* Packet received! */
                     packet_processed = 1;
                     console_puts_serial("[RX] *** PACKET RECEIVED *** len=");
@@ -2645,6 +3006,9 @@ void app_main(void) {
                     break;
                 }
             }
+            
+            /* Re-enable interrupts after polling */
+            uk_netdev_rxq_intr_enable(netdev, 0);
         }
         
         /* If no packet was processed, continue polling */

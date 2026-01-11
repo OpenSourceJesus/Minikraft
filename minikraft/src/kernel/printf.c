@@ -25,10 +25,8 @@ static void print_uint(unsigned int value, int base) {
     }
 }
 
-void console_printf(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    
+/* Helper to print formatted string to both VGA and serial */
+static void print_formatted(const char *fmt, va_list args, int to_serial) {
     while (*fmt) {
         if (*fmt == '%') {
             fmt++;
@@ -37,51 +35,150 @@ void console_printf(const char *fmt, ...) {
                 case 'i': {
                     int val = va_arg(args, int);
                     if (val < 0) {
-                        console_putchar('-');
+                        if (to_serial) console_putchar_serial('-');
+                        else console_putchar('-');
                         val = -val;
                     }
-                    print_uint((unsigned int)val, 10);
+                    if (to_serial) {
+                        char buf[32];
+                        int pos = 0;
+                        if (val == 0) {
+                            console_putchar_serial('0');
+                        } else {
+                            while (val > 0) {
+                                buf[pos++] = '0' + (val % 10);
+                                val /= 10;
+                            }
+                            while (pos > 0) {
+                                console_putchar_serial(buf[--pos]);
+                            }
+                        }
+                    } else {
+                        print_uint((unsigned int)val, 10);
+                    }
                     break;
                 }
-                case 'u':
-                    print_uint(va_arg(args, unsigned int), 10);
+                case 'u': {
+                    unsigned int val = va_arg(args, unsigned int);
+                    if (to_serial) {
+                        char buf[32];
+                        int pos = 0;
+                        if (val == 0) {
+                            console_putchar_serial('0');
+                        } else {
+                            while (val > 0) {
+                                buf[pos++] = '0' + (val % 10);
+                                val /= 10;
+                            }
+                            while (pos > 0) {
+                                console_putchar_serial(buf[--pos]);
+                            }
+                        }
+                    } else {
+                        print_uint(val, 10);
+                    }
                     break;
-                case 'x':
-                    console_puts("0x");
-                    print_uint(va_arg(args, unsigned int), 16);
+                }
+                case 'x': {
+                    unsigned int val = va_arg(args, unsigned int);
+                    if (to_serial) {
+                        console_putchar_serial('0');
+                        console_putchar_serial('x');
+                        char buf[32];
+                        int pos = 0;
+                        if (val == 0) {
+                            console_putchar_serial('0');
+                        } else {
+                            while (val > 0) {
+                                int digit = val % 16;
+                                buf[pos++] = (digit < 10) ? ('0' + digit) : ('a' + digit - 10);
+                                val /= 16;
+                            }
+                            while (pos > 0) {
+                                console_putchar_serial(buf[--pos]);
+                            }
+                        }
+                    } else {
+                        console_puts("0x");
+                        print_uint(val, 16);
+                    }
                     break;
+                }
                 case 'p': {
                     void *ptr = va_arg(args, void *);
-                    console_puts("0x");
-                    print_uint((unsigned long long)(uintptr_t)ptr, 16);
+                    uintptr_t val = (uintptr_t)ptr;
+                    if (to_serial) {
+                        console_putchar_serial('0');
+                        console_putchar_serial('x');
+                        char buf[32];
+                        int pos = 0;
+                        if (val == 0) {
+                            console_putchar_serial('0');
+                        } else {
+                            while (val > 0) {
+                                int digit = val % 16;
+                                buf[pos++] = (digit < 10) ? ('0' + digit) : ('a' + digit - 10);
+                                val /= 16;
+                            }
+                            while (pos > 0) {
+                                console_putchar_serial(buf[--pos]);
+                            }
+                        }
+                    } else {
+                        console_puts("0x");
+                        print_uint((unsigned long long)val, 16);
+                    }
                     break;
                 }
                 case 's': {
                     const char *str = va_arg(args, const char *);
                     if (str) {
-                        console_puts(str);
+                        if (to_serial) console_puts_serial(str);
+                        else console_puts(str);
                     } else {
-                        console_puts("(null)");
+                        if (to_serial) console_puts_serial("(null)");
+                        else console_puts("(null)");
                     }
                     break;
                 }
-                case 'c':
-                    console_putchar(va_arg(args, int));
+                case 'c': {
+                    char c = va_arg(args, int);
+                    if (to_serial) console_putchar_serial(c);
+                    else console_putchar(c);
                     break;
+                }
                 case '%':
-                    console_putchar('%');
+                    if (to_serial) console_putchar_serial('%');
+                    else console_putchar('%');
                     break;
                 default:
-                    console_putchar('%');
-                    console_putchar(*fmt);
+                    if (to_serial) {
+                        console_putchar_serial('%');
+                        console_putchar_serial(*fmt);
+                    } else {
+                        console_putchar('%');
+                        console_putchar(*fmt);
+                    }
                     break;
             }
         } else {
-            console_putchar(*fmt);
+            if (to_serial) console_putchar_serial(*fmt);
+            else console_putchar(*fmt);
         }
         fmt++;
     }
+}
+
+void console_printf(const char *fmt, ...) {
+    va_list args_vga, args_serial;
+    va_start(args_vga, fmt);
+    va_start(args_serial, fmt);
     
-    va_end(args);
+    /* Print to both VGA and serial using separate va_lists */
+    print_formatted(fmt, args_vga, 0);  /* VGA */
+    print_formatted(fmt, args_serial, 1);  /* Serial */
+    
+    va_end(args_vga);
+    va_end(args_serial);
 }
 

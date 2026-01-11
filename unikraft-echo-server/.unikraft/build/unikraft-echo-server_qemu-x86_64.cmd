@@ -1,0 +1,1 @@
+""strip -s /home/gileadcosman/pythonlinux/unikraft-echo-server/.unikraft/build/unikraft-echo-server_qemu-x86_64.dbg -o /home/gileadcosman/pythonlinux/unikraft-echo-server/.unikraft/build/unikraft-echo-server_qemu-x86_64 2>&1 | { grep -Ev "Empty loadable segment detected|section.*lma.*adjusted to.*" || true; }

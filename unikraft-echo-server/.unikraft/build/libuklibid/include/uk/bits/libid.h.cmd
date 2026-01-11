@@ -1,0 +1,1 @@
+awk -f /home/gileadcosman/pythonlinux/unikraft-echo-server/.unikraft/unikraft/lib/uklibid/libid.awk        /home/gileadcosman/pythonlinux/unikraft-echo-server/.unikraft/build/libuklibid/libraries.in > /home/gileadcosman/pythonlinux/unikraft-echo-server/.unikraft/build/libuklibid/include/uk/bits/libid.h

@@ -17,8 +17,9 @@ Unikraft Usage:
   python3 mklinux.py --unikraft --app-path ./my-unikraft-app --memory 1G --nographic
   
   # Install kraft tool first:
-  pip3 install kraftkit
-  # Or: go install github.com/unikraft/kraftkit/cmd/kraft@latest
+  # Recommended: curl --proto '=https' --tlsv1.2 -sSf https://get.kraftkit.sh | sh
+  # Or for Debian/Ubuntu: Add APT repo and install (see check_kraft_installed() for details)
+  # Or download binary from: https://github.com/unikraft/kraftkit/releases/latest
 
 Linux Kernel Usage:
   # Build and run Linux kernel (existing functionality)
@@ -39,8 +40,12 @@ import signal
 import socket
 import time
 
-# Path to QEMU 10.2.0 executable
-QEMU_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'qemu-10.2.0', 'build', 'qemu-system-x86_64')
+# Path to QEMU executable
+# Use --system-qemu flag to use system QEMU instead of custom build
+if '--system-qemu' in sys.argv:
+	QEMU_BIN = 'qemu-system-x86_64'  # Use system QEMU
+else:
+	QEMU_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'qemu-10.2.0', 'build', 'qemu-system-x86_64')
 
 
 ## https://github.com/unikernelLinux/ukl.git
@@ -823,22 +828,28 @@ test_echo_server = r'''
 #include <netdb.h>
 #include <errno.h>
 #include <stdbool.h>
+#include <time.h>
 
 #define BUFFER_SIZE 4096
 #define MAX_HOSTNAME_LEN 256
+#define DEFAULT_SERVER_IP "192.168.100.2"
+#define DEFAULT_SERVER_PORT 8080
+#define DEFAULT_COUNT 5
+#define DEFAULT_INTERVAL 1.0
 
 static volatile bool running = true;
 static int sockfd = -1;
 
 static struct {
-    unsigned long packets_received;
     unsigned long packets_sent;
+    unsigned long packets_received;
     unsigned long errors;
-} stats = {0, 0, 0};
+    unsigned long timeouts;
+} stats = {0, 0, 0, 0};
 
 void signal_handler(int sig) {
     (void)sig;
-    printf("\n\nShutting down echo server...\n");
+    printf("\n\nShutting down echo client...\n");
     running = false;
     if (sockfd >= 0) {
         close(sockfd);
@@ -849,11 +860,12 @@ void signal_handler(int sig) {
 void print_stats(void) {
     printf("\n");
     printf("============================================================\n");
-    printf("Echo Server Statistics\n");
+    printf("Echo Client Statistics\n");
     printf("============================================================\n");
+    printf("Packets sent:     %lu\n", stats.packets_sent);
     printf("Packets received: %lu\n", stats.packets_received);
-    printf("Packets echoed:   %lu\n", stats.packets_sent);
     printf("Errors:           %lu\n", stats.errors);
+    printf("Timeouts:         %lu\n", stats.timeouts);
     printf("============================================================\n");
 }
 
@@ -881,14 +893,14 @@ int resolve_host(const char *hostname, struct sockaddr_in *addr) {
     return 0;
 }
 
-int run_server(const char *host, int port) {
-    struct sockaddr_in server_addr, client_addr;
-    socklen_t client_len = sizeof(client_addr);
+int run_client(const char *server_host, int server_port, int count, double interval) {
+    struct sockaddr_in server_addr;
     char buffer[BUFFER_SIZE];
-    ssize_t bytes_received, bytes_sent;
-    char client_ip[INET_ADDRSTRLEN];
+    ssize_t bytes_sent, bytes_received;
     char server_ip[INET_ADDRSTRLEN];
-    int opt = 1;
+    fd_set readfds;
+    struct timeval timeout;
+    int ret;
     
     sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (sockfd < 0) {
@@ -896,103 +908,100 @@ int run_server(const char *host, int port) {
         return 1;
     }
     
-    if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
-        fprintf(stderr, "WARNING: Failed to set SO_REUSEADDR: %s\n", strerror(errno));
+    /* Set socket timeout for receiving */
+    timeout.tv_sec = 5;
+    timeout.tv_usec = 0;
+    if (setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
+        fprintf(stderr, "WARNING: Failed to set receive timeout: %s\n", strerror(errno));
     }
     
     memset(&server_addr, 0, sizeof(server_addr));
     server_addr.sin_family = AF_INET;
-    server_addr.sin_port = htons(port);
+    server_addr.sin_port = htons(server_port);
     
-    if (resolve_host(host, &server_addr) < 0) {
-        fprintf(stderr, "ERROR: Failed to resolve host '%s': %s\n", host, strerror(errno));
+    if (resolve_host(server_host, &server_addr) < 0) {
+        fprintf(stderr, "ERROR: Failed to resolve host '%s': %s\n", server_host, strerror(errno));
         close(sockfd);
         return 1;
     }
     
-    if (bind(sockfd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
-        if (errno == EACCES) {
-            fprintf(stderr, "ERROR: Permission denied binding to port %d\n", port);
-            fprintf(stderr, "Port %d may require root privileges.\n", port);
-            fprintf(stderr, "Try using a port >= 1024 (e.g., 8080) or run with sudo:\n");
-            fprintf(stderr, "  sudo ./echo_server %s %d\n", host, port);
-        } else {
-            fprintf(stderr, "ERROR: Failed to bind to %s:%d: %s\n", host, port, strerror(errno));
-            if (port < 1024) {
-                fprintf(stderr, "Note: Ports < 1024 typically require root privileges on Linux\n");
-            }
-        }
-        close(sockfd);
-        return 1;
-    }
-    
-    socklen_t server_len = sizeof(server_addr);
-    if (getsockname(sockfd, (struct sockaddr *)&server_addr, &server_len) < 0) {
-        fprintf(stderr, "WARNING: Failed to get socket name: %s\n", strerror(errno));
-        inet_ntop(AF_INET, &server_addr.sin_addr, server_ip, INET_ADDRSTRLEN);
-    } else {
-        inet_ntop(AF_INET, &server_addr.sin_addr, server_ip, INET_ADDRSTRLEN);
-    }
+    inet_ntop(AF_INET, &server_addr.sin_addr, server_ip, sizeof(server_ip));
     
     printf("============================================================\n");
-    printf("UDP Echo Server\n");
+    printf("UDP Echo Client\n");
     printf("============================================================\n");
-    printf("Listening on: %s:%d\n", server_ip, ntohs(server_addr.sin_port));
-    printf("Press Ctrl+C to stop\n");
+    printf("Server: %s:%d\n", server_ip, server_port);
+    printf("Count:  %d packets\n", count);
+    printf("Interval: %.1f seconds\n", interval);
     printf("============================================================\n");
     printf("\n");
     fflush(stdout);
     
-    while (running) {
-        bytes_received = recvfrom(sockfd, buffer, BUFFER_SIZE - 1, 0,
-                                  (struct sockaddr *)&client_addr, &client_len);
+    for (int i = 0; i < count && running; i++) {
+        /* Prepare message */
+        snprintf(buffer, sizeof(buffer), "Hello from echo client! Packet #%d", i + 1);
+        size_t msg_len = strlen(buffer);
         
-        if (bytes_received < 0) {
-            if (running) {
-                stats.errors++;
-                fprintf(stderr, "ERROR: Socket error: %s\n", strerror(errno));
-            }
-            continue;
-        }
-        
-        stats.packets_received++;
-        buffer[bytes_received] = '\0';
-        
-        inet_ntop(AF_INET, &client_addr.sin_addr, client_ip, INET_ADDRSTRLEN);
-        
-        bytes_sent = sendto(sockfd, buffer, bytes_received, 0,
-                           (struct sockaddr *)&client_addr, client_len);
+        /* Send packet */
+        bytes_sent = sendto(sockfd, buffer, msg_len, 0,
+                           (struct sockaddr *)&server_addr, sizeof(server_addr));
         
         if (bytes_sent < 0) {
             stats.errors++;
-            fprintf(stderr, "ERROR: Failed to send echo to %s:%d: %s\n",
-                    client_ip, ntohs(client_addr.sin_port), strerror(errno));
-        } else {
-            stats.packets_sent++;
+            fprintf(stderr, "ERROR: Failed to send packet #%d: %s\n", i + 1, strerror(errno));
+            continue;
+        }
+        
+        stats.packets_sent++;
+        printf("[%d] Sent %zd bytes to %s:%d: %s\n", 
+               i + 1, bytes_sent, server_ip, server_port, buffer);
+        fflush(stdout);
+        
+        /* Wait for echo response */
+        FD_ZERO(&readfds);
+        FD_SET(sockfd, &readfds);
+        timeout.tv_sec = 5;
+        timeout.tv_usec = 0;
+        
+        ret = select(sockfd + 1, &readfds, NULL, NULL, &timeout);
+        if (ret > 0 && FD_ISSET(sockfd, &readfds)) {
+            struct sockaddr_in from_addr;
+            socklen_t from_len = sizeof(from_addr);
             
-            bool is_printable = true;
-            for (ssize_t i = 0; i < bytes_received; i++) {
-                if (buffer[i] < 32 || buffer[i] > 126) {
-                    if (buffer[i] != '\n' && buffer[i] != '\r' && buffer[i] != '\t') {
-                        is_printable = false;
-                        break;
-                    }
-                }
-            }
+            bytes_received = recvfrom(sockfd, buffer, BUFFER_SIZE - 1, 0,
+                                     (struct sockaddr *)&from_addr, &from_len);
             
-            if (is_printable && bytes_received > 0) {
-                char display[51];
-                size_t display_len = (bytes_received < 50) ? bytes_received : 50;
-                memcpy(display, buffer, display_len);
-                display[display_len] = '\0';
-                printf("[%lu] Echoed %zd bytes from %s:%d: %s\n",
-                       stats.packets_received, bytes_received,
-                       client_ip, ntohs(client_addr.sin_port), display);
+            if (bytes_received < 0) {
+                stats.errors++;
+                fprintf(stderr, "ERROR: Failed to receive echo: %s\n", strerror(errno));
             } else {
-                printf("[%lu] Echoed %zd bytes from %s:%d\n",
-                       stats.packets_received, bytes_received,
-                       client_ip, ntohs(client_addr.sin_port));
+                stats.packets_received++;
+                buffer[bytes_received] = '\0';
+                
+                char from_ip[INET_ADDRSTRLEN];
+                inet_ntop(AF_INET, &from_addr.sin_addr, from_ip, sizeof(from_ip));
+                
+                if (bytes_received == bytes_sent && 
+                    memcmp(buffer, buffer, bytes_received) == 0) {
+                    printf("[%d] ✓ Received echo: %zd bytes from %s:%d\n",
+                           i + 1, bytes_received, from_ip, ntohs(from_addr.sin_port));
+                } else {
+                    printf("[%d] Received %zd bytes from %s:%d (expected %zd)\n",
+                           i + 1, bytes_received, from_ip, ntohs(from_addr.sin_port), bytes_sent);
+                }
+                fflush(stdout);
             }
+        } else if (ret == 0) {
+            stats.timeouts++;
+            fprintf(stderr, "[%d] ✗ Timeout waiting for echo response\n", i + 1);
+        } else {
+            stats.errors++;
+            fprintf(stderr, "[%d] ✗ Select error: %s\n", i + 1, strerror(errno));
+        }
+        
+        /* Wait before sending next packet */
+        if (i < count - 1 && interval > 0) {
+            usleep((unsigned int)(interval * 1000000));
         }
     }
     
@@ -1000,36 +1009,54 @@ int run_server(const char *host, int port) {
 }
 
 int main(int argc, char *argv[]) {
-    const char *host = "0.0.0.0";
-    int port = 8023;
+    const char *server_host = DEFAULT_SERVER_IP;
+    int server_port = DEFAULT_SERVER_PORT;
+    int count = DEFAULT_COUNT;
+    double interval = DEFAULT_INTERVAL;
     
     /* Flush output immediately for debugging */
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
     
-    printf("Echo server starting...\n");
+    printf("Echo client starting...\n");
     fflush(stdout);
     
+    /* Parse arguments: [server_ip] [port] [count] [interval] */
     if (argc >= 2) {
-        host = argv[1];
+        server_host = argv[1];
     }
     if (argc >= 3) {
-        port = atoi(argv[2]);
-        if (port < 1 || port > 65535) {
+        server_port = atoi(argv[2]);
+        if (server_port < 1 || server_port > 65535) {
             fprintf(stderr, "ERROR: Port must be between 1 and 65535\n");
             return 1;
         }
     }
-    
-    printf("Binding to %s:%d\n", host, port);
-    fflush(stdout);
+    if (argc >= 4) {
+        count = atoi(argv[3]);
+        if (count < 1) {
+            fprintf(stderr, "ERROR: Count must be >= 1\n");
+            return 1;
+        }
+    }
+    if (argc >= 5) {
+        interval = atof(argv[4]);
+        if (interval < 0) {
+            fprintf(stderr, "ERROR: Interval must be >= 0\n");
+            return 1;
+        }
+    }
     
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
     
-    int result = run_server(host, port);
+    int result = run_client(server_host, server_port, count, interval);
     
     print_stats();
+    
+    if (sockfd >= 0) {
+        close(sockfd);
+    }
     
     return result;
 }
@@ -1478,6 +1505,23 @@ if use_tap:
 				print(f"✓ TAP interface '{tap_interface}' is ready")
 			except:
 				print(f"WARNING: Could not bring {tap_interface} up, continuing anyway...")
+
+			# Add static ARP entry for minikraft guest (MAC: 52:54:00:12:34:56, IP: 192.168.100.2)
+			if use_minikraft:
+				guest_mac = '52:54:00:12:34:56'
+				guest_ip = '192.168.100.2'
+				print(f"Adding static ARP entry: {guest_ip} -> {guest_mac}")
+				try:
+					# First delete any existing entry
+					subprocess.run(['sudo', 'ip', 'neigh', 'del', guest_ip, 'dev', tap_interface],
+					             check=False, timeout=2, capture_output=True)
+					# Add permanent ARP entry
+					subprocess.run(['sudo', 'ip', 'neigh', 'add', guest_ip, 'lladdr', guest_mac,
+					              'dev', tap_interface, 'nud', 'permanent'],
+					             check=False, timeout=2)
+					print(f"✓ Static ARP entry added for {guest_ip}")
+				except Exception as e:
+					print(f"WARNING: Could not add ARP entry: {e}")
 	except FileNotFoundError:
 		print("WARNING: 'ip' command not found, cannot verify TAP interface")
 		print("         You may need to manually set up the TAP interface")
@@ -1512,8 +1556,19 @@ def check_kraft_installed():
 		return kraft_path
 	else:
 		print("Warning: kraft tool not found. Install it with:")
-		print("  pip3 install kraftkit")
-		print("  Or: go install github.com/unikraft/kraftkit/cmd/kraft@latest")
+		print("  # Recommended: Interactive installer")
+		print("  curl --proto '=https' --tlsv1.2 -sSf https://get.kraftkit.sh | sh")
+		print("")
+		print("  # Or for Debian/Ubuntu:")
+		print("  sudo apt-get update")
+		print("  sudo apt-get install ca-certificates curl gnupg lsb-release")
+		print("  sudo mkdir -p /etc/apt/keyrings")
+		print("  curl -fsSL https://deb.pkg.kraftkit.sh/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/unikraft.gpg")
+		print("  echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/unikraft.gpg] https://deb.pkg.kraftkit.sh /\" | sudo tee /etc/apt/sources.list.d/unikraft.list > /dev/null")
+		print("  sudo apt-get update")
+		print("  sudo apt-get install kraftkit")
+		print("")
+		print("  # Or download binary from: https://github.com/unikraft/kraftkit/releases/latest")
 		return None
 
 def setup_unikraft_app(app_name='helloworld', app_path=None):
@@ -1528,84 +1583,517 @@ def setup_unikraft_app(app_name='helloworld', app_path=None):
 			print("Error: kraft tool required for Unikraft")
 			return None
 		
-		# Initialize new Unikraft application
-		cmd = [kraft_path, 'init', app_path, '--template', app_name]
+		# Map app_name to Unikraft package name
+		# Common packages: helloworld, nginx, redis, sqlite, python3, etc.
+		# If app_name doesn't look like a package, try to construct one or use helloworld as default
+		package_name = app_name
+		if not package_name.startswith('unikraft.org/'):
+			# Try common package names first
+			common_packages = ['helloworld', 'nginx', 'redis', 'sqlite', 'python3']
+			if app_name.lower() in common_packages:
+				package_name = f'unikraft.org/{app_name.lower()}'
+			else:
+				# Default to helloworld if app_name doesn't match a known package
+				print(f"Warning: '{app_name}' may not be a valid Unikraft package name")
+				print(f"  Using 'helloworld' as default template")
+				print(f"  You can manually pull a package with: kraft pkg pull unikraft.org/<package-name>")
+				package_name = 'unikraft.org/helloworld'
+		else:
+			# Already in correct format
+			pass
+		
+		# Pull Unikraft application package
+		cmd = [kraft_path, 'pkg', 'pull', package_name, '-o', app_path]
 		print(f"Running: {' '.join(cmd)}")
-		subprocess.check_call(cmd, cwd=os.path.dirname(app_path) or '.')
+		try:
+			subprocess.check_call(cmd, cwd=os.path.dirname(app_path) or '.')
+		except subprocess.CalledProcessError as e:
+			print(f"Error: Failed to pull Unikraft application package")
+			print(f"  Package '{package_name}' may not exist or kraft pkg pull failed")
+			print(f"  Common packages: unikraft.org/helloworld, unikraft.org/nginx, unikraft.org/redis")
+			print(f"  You can manually pull a package with:")
+			print(f"    kraft pkg pull unikraft.org/helloworld -o {app_path}")
+			print(f"  If you have a C file, you may need to:")
+			print(f"    1. First pull a template: kraft pkg pull unikraft.org/helloworld -o {app_path}")
+			print(f"    2. Then add your C file to the app's source directory")
+			return None
+		except Exception as e:
+			print(f"Error: Unexpected error during Unikraft app initialization: {e}")
+			return None
 	else:
 		print(f"Using existing Unikraft application: {app_path}")
 	
 	return app_path
 
-def build_unikraft(app_path, target='qemu/x86_64'):
+def build_unikraft(app_path=None, target='qemu/x86_64', app_name=None, package_name=None):
 	"""Build Unikraft application"""
 	kraft_path = check_kraft_installed()
 	if not kraft_path:
 		print("Error: kraft tool required for Unikraft")
 		return None
 	
-	print(f"Building Unikraft application: {app_path}")
-	cmd = [kraft_path, 'build', '--target', target]
-	print(f"Running: {' '.join(cmd)}")
-	subprocess.check_call(cmd, cwd=app_path)
+	# If package_name is explicitly None and app_path exists, build from local directory
+	# Otherwise, determine package name if needed
+	if package_name is None and app_path and os.path.isdir(app_path):
+		# Check if it's a valid Unikraft project - build from local directory
+		has_kraftfile = os.path.isfile(os.path.join(app_path, 'Kraftfile')) or \
+		                os.path.isfile(os.path.join(app_path, 'Makefile')) or \
+		                os.path.isdir(os.path.join(app_path, '.unikraft'))
+		
+		if has_kraftfile:
+			print(f"Building Unikraft application from local directory: {app_path}")
+			# Try using kraft build first
+			if os.path.isfile(os.path.join(app_path, 'Kraftfile')):
+				cmd = [kraft_path, 'build', '--target', target]
+				print(f"Running: {' '.join(cmd)}")
+				try:
+					subprocess.check_call(cmd, cwd=app_path)
+					print(f"Build complete for local app: {app_path}")
+					return app_path
+				except subprocess.CalledProcessError as e:
+					print(f"Error: kraft build failed: {e}")
+					return None
+			# Try using make (traditional Unikraft build)
+			elif os.path.isfile(os.path.join(app_path, 'Makefile')):
+				print("Using traditional make build...")
+				cmd = ['make']
+				print(f"Running: {' '.join(cmd)}")
+				try:
+					subprocess.check_call(cmd, cwd=app_path)
+					print(f"Build complete for local app: {app_path}")
+					return app_path
+				except subprocess.CalledProcessError as e:
+					print(f"Error: make build failed: {e}")
+					return None
 	
-	# Find the built image
-	# Unikraft typically builds to: .unikraft/build/<app>-qemu-x86_64
-	build_dir = os.path.join(app_path, '.unikraft', 'build')
-	if os.path.isdir(build_dir):
-		# Look for the kernel image
-		for root, dirs, files in os.walk(build_dir):
-			for f in files:
-				if f.endswith('.img') or f == 'kernel' or 'qemu' in f.lower():
-					img_path = os.path.join(root, f)
-					if os.path.isfile(img_path):
-						print(f"Found Unikraft image: {img_path}")
-						return img_path
+	# Determine package name if not building from local directory
+	if package_name is None:
+		if app_name:
+			# Map app_name to Unikraft package name
+			common_packages = ['helloworld', 'nginx', 'redis', 'sqlite', 'python3']
+			if app_name.lower() in common_packages:
+				package_name = f'unikraft.org/{app_name.lower()}'
+			else:
+				# Default to helloworld
+				package_name = 'unikraft.org/helloworld'
+		else:
+			package_name = 'unikraft.org/helloworld'
 	
-	# Alternative: use kraft run to find the image
-	print("Warning: Could not auto-detect image path, will use kraft run")
+	# If app_path is provided and exists, build from directory
+	# Otherwise, build directly from package name
+	if app_path and os.path.isdir(app_path):
+		# Check if it's a valid Unikraft project (has Kraftfile or .unikraft directory)
+		has_kraftfile = os.path.isfile(os.path.join(app_path, 'Kraftfile')) or \
+		                os.path.isfile(os.path.join(app_path, 'kraft.yaml')) or \
+		                os.path.isdir(os.path.join(app_path, '.unikraft'))
+		
+		if has_kraftfile:
+			print(f"Building Unikraft application from directory: {app_path}")
+			cmd = [kraft_path, 'build', '--target', target]
+			print(f"Running: {' '.join(cmd)}")
+			try:
+				subprocess.check_call(cmd, cwd=app_path)
+			except subprocess.CalledProcessError as e:
+				print(f"Error: Build failed in directory {app_path}")
+				return None
+			
+			# Find the built image
+			build_dir = os.path.join(app_path, '.unikraft', 'build')
+			if os.path.isdir(build_dir):
+				for root, dirs, files in os.walk(build_dir):
+					for f in files:
+						if f.endswith('.img') or f == 'kernel' or 'qemu' in f.lower():
+							img_path = os.path.join(root, f)
+							if os.path.isfile(img_path):
+								print(f"Found Unikraft image: {img_path}")
+								return img_path
+			print("Warning: Could not auto-detect image path in build directory")
+			return None
+		else:
+			# Directory exists but not a valid Unikraft project, use package name instead
+			print(f"Warning: {app_path} exists but is not a valid Unikraft project")
+			print(f"Building from package: {package_name}")
+			app_path = None
+	
+	# If package_name is None, we're building from a local app directory
+	if package_name is None and app_path and os.path.isdir(app_path):
+		# Check if it's a valid Unikraft project
+		has_kraftfile = os.path.isfile(os.path.join(app_path, 'Kraftfile')) or \
+		                os.path.isfile(os.path.join(app_path, 'Makefile')) or \
+		                os.path.isdir(os.path.join(app_path, '.unikraft'))
+		
+		if has_kraftfile or os.path.isfile(os.path.join(app_path, 'Makefile')):
+			print(f"Building Unikraft application from local directory: {app_path}")
+			# Try using kraft build first
+			if os.path.isfile(os.path.join(app_path, 'Kraftfile')):
+				cmd = [kraft_path, 'build', '--target', target]
+				print(f"Running: {' '.join(cmd)}")
+				try:
+					subprocess.check_call(cmd, cwd=app_path)
+					print(f"Build complete for local app: {app_path}")
+					# Return app_path as identifier for local builds
+					return app_path
+				except subprocess.CalledProcessError as e:
+					print(f"Error: kraft build failed, trying make...")
+					# Fall through to make
+			
+			# Try using make (traditional Unikraft build)
+			if os.path.isfile(os.path.join(app_path, 'Makefile')):
+				print("Using traditional make build...")
+				cmd = ['make']
+				print(f"Running: {' '.join(cmd)}")
+				try:
+					subprocess.check_call(cmd, cwd=app_path)
+					print(f"Build complete for local app: {app_path}")
+					return app_path
+				except subprocess.CalledProcessError as e:
+					print(f"Error: make build failed: {e}")
+					return None
+		else:
+			print(f"Error: {app_path} is not a valid Unikraft project directory")
+			return None
+	
+	# Build directly from package name using kraft run --no-start
+	# This will pull and build the package without running it
+	if not app_path:
+		print(f"Building Unikraft package: {package_name}")
+		# Use kraft run with --no-start to build without running
+		# Parse target format (e.g., "qemu/x86_64" -> --plat qemu --arch x86_64)
+		cmd = [kraft_path, 'run', '--no-start']
+		if '/' in target:
+			plat, arch = target.split('/', 1)
+			cmd.extend(['--plat', plat, '--arch', arch])
+		else:
+			# Fallback: try --target if format is different
+			cmd.extend(['--target', target])
+		cmd.append(package_name)
+		print(f"Running: {' '.join(cmd)}")
+		try:
+			subprocess.check_call(cmd)
+		except subprocess.CalledProcessError as e:
+			print(f"Error: Build failed for package {package_name}")
+			return None
+		
+		# When building from package, kraft handles the output
+		# The built image is typically cached by kraft
+		print(f"Build complete for package: {package_name}")
+		print("Note: Built image is cached by kraft. Use 'kraft run' to execute it.")
+		return package_name  # Return package name as identifier
+	
 	return None
 
 def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld', 
-                     memory='512M', kvm=True, nographic=False, network=True):
+                     memory='512M', kvm=True, nographic=False, network=True, detach=False, use_tap=False):
 	"""Run Unikraft application in QEMU"""
 	kraft_path = check_kraft_installed()
 	if not kraft_path:
 		print("Error: kraft tool required for Unikraft")
-		return
+		return None
+	
+	# Determine package name if needed
+	package_name = None
+	if app_name:
+		common_packages = ['helloworld', 'nginx', 'redis', 'sqlite', 'python3', 'echo-server']
+		if app_name.lower() in common_packages:
+			if app_name.lower() == 'echo-server':
+				# Check if local echo-server app exists
+				echo_server_path = './unikraft-echo-server'
+				if os.path.isdir(echo_server_path):
+					# Use local app instead of package
+					app_path = echo_server_path
+					package_name = None
+				else:
+					package_name = f'unikraft.org/{app_name.lower()}'
+			else:
+				package_name = f'unikraft.org/{app_name.lower()}'
+		else:
+			# If a test script is being used, check for local echo-server app
+			if '--run' in sys.argv:
+				echo_server_path = './unikraft-echo-server'
+				if os.path.isdir(echo_server_path):
+					print("Note: Found local 'unikraft-echo-server' app (has networking and echo server)")
+					print("      Using it instead of helloworld package")
+					app_path = echo_server_path
+					package_name = None
+				else:
+					print("WARNING: The 'helloworld' package doesn't include networking or an echo server!")
+					print("         It just prints 'Hello from Unikraft!' and exits.")
+					print("         For echo server testing, build the unikraft-echo-server app first.")
+					print("         Continuing with helloworld (packets will not echo back)...")
+					package_name = 'unikraft.org/helloworld'
+			else:
+				package_name = 'unikraft.org/helloworld'
 	
 	if app_path is None:
 		app_path = f'./unikraft-{app_name}'
 	
-	# Build if image not provided
-	if image_path is None or not os.path.isfile(image_path):
-		print("Building Unikraft application first...")
-		image_path = build_unikraft(app_path)
+	# Check if we're using local echo-server app
+	if app_path and os.path.isdir(app_path) and 'echo-server' in app_path:
+		package_name = None  # Force use of local app, not package
 	
-	# Use kraft run if we have the app path
-	if os.path.isdir(app_path):
-		cmd = [kraft_path, 'run']
+	# Build if image not provided
+	if image_path is None or (isinstance(image_path, str) and not os.path.isfile(image_path)):
+		print("Building Unikraft application first...")
+		# If package_name is None, we're using a local app directory
+		if package_name is None:
+			# Build from local directory
+			image_path = build_unikraft(app_path, app_name=app_name, package_name=None)
+		else:
+			image_path = build_unikraft(app_path, app_name=app_name, package_name=package_name)
+	
+	# If build_unikraft returned a package name (string starting with "unikraft.org/")
+	# use kraft run directly with the package name
+	if isinstance(image_path, str) and image_path.startswith('unikraft.org/'):
+		cmd = [kraft_path, 'run', image_path]
 		
 		if memory:
 			cmd.extend(['--memory', memory])
 		
-		if kvm and os.path.exists('/dev/kvm'):
-			cmd.append('--accel')
-			cmd.append('kvm')
+		if not kvm or not os.path.exists('/dev/kvm'):
+			cmd.append('--disable-acceleration')
 		
 		if nographic:
 			cmd.append('--nographic')
 		
 		if not network:
 			cmd.append('--no-network')
+		elif use_tap:
+			# Configure TAP networking for Unikraft
+			# First, ensure the kraft0 network exists
+			# Check if network exists, create if needed
+			net_check = subprocess.run([kraft_path, 'net', 'list', 'kraft0'], 
+			                          capture_output=True, text=True, check=False)
+			network_configured = False
+			if net_check.returncode != 0:
+				# Network doesn't exist, try to create it with sudo
+				print("Creating kraft0 network for TAP networking...")
+				# Try with sudo since network creation may need privileges
+				net_create = subprocess.run(['sudo', kraft_path, 'net', 'create', 'kraft0'], 
+				                           capture_output=True, text=True, check=False)
+				if net_create.returncode != 0:
+					print(f"Warning: Could not create kraft0 network: {net_create.stderr}")
+					print("         Trying without network specification (kraft will use default networking)")
+					# Don't add --network flag, let kraft handle it automatically
+					network_configured = False
+				else:
+					print("✓ kraft0 network created")
+					network_configured = True
+			else:
+				# Network exists
+				network_configured = True
+			
+			if network_configured:
+				# Use kraft's network with IP address
+				# kraft network format: <network>[:ip[/mask][:gw[:dns0[:dns1[:hostname[:domain]]]]]]
+				cmd.extend(['--network', 'kraft0:192.168.100.2/24'])
+				print("Note: TAP networking configured for Unikraft")
+				print("      Network: kraft0")
+				print("      Guest IP: 192.168.100.2/24")
+			else:
+				print("Note: Using kraft default networking (kraft0 network unavailable)")
+			# Only warn if using helloworld package
+			if isinstance(image_path, str) and image_path == 'unikraft.org/helloworld':
+				print("      WARNING: The 'helloworld' package doesn't include networking or an echo server!")
+				print("      It just prints 'Hello from Unikraft!' and exits.")
+				print("      For echo server testing, use: --app-path ./unikraft-echo-server")
 		
 		print("=" * 50)
-		print("Starting Unikraft in QEMU")
+		if detach:
+			print("Starting Unikraft in QEMU (background)")
+		else:
+			print("Starting Unikraft in QEMU")
 		print("=" * 50)
 		print(f"Running: {' '.join(cmd)}")
-		print("Press Ctrl+A then X to exit QEMU\n")
+		if not detach:
+			print("Press Ctrl+A then X to exit QEMU\n")
 		
-		subprocess.check_call(cmd, cwd=app_path)
+		if detach:
+			# Use kraft's --detach flag for proper background execution
+			cmd.append('--detach')
+			# Set environment variable to suppress sudo warning
+			env = os.environ.copy()
+			env['KRAFTKIT_NO_WARN_SUDO'] = '1'
+			
+			# Capture output to log files
+			unikraft_stdout_log = '/tmp/unikraft_stdout.log'
+			unikraft_stderr_log = '/tmp/unikraft_stderr.log'
+			try:
+				# Clear old logs
+				if os.path.exists(unikraft_stdout_log):
+					os.remove(unikraft_stdout_log)
+				if os.path.exists(unikraft_stderr_log):
+					os.remove(unikraft_stderr_log)
+				# Open log files
+				stdout_file = open(unikraft_stdout_log, 'w')
+				stderr_file = open(unikraft_stderr_log, 'w')
+			except Exception as e:
+				print(f"Warning: Could not create log files: {e}")
+				stdout_file = subprocess.DEVNULL
+				stderr_file = subprocess.PIPE
+			
+			print(f"Running: {' '.join(cmd)}")
+			proc = subprocess.Popen(cmd, stdout=stdout_file, stderr=stderr_file, env=env)
+			print(f"Unikraft started in background (PID: {proc.pid})")
+			print(f"Logs: {unikraft_stdout_log}, {unikraft_stderr_log}")
+			
+			# Wait for kraft command to complete (--detach starts unikernel and exits)
+			proc.wait()
+			
+			# Check if unikernel is actually running using kraft ps
+			time.sleep(2)  # Give unikernel a moment to start
+			ps_check = subprocess.run([kraft_path, 'ps'], 
+			                         capture_output=True, text=True, check=False)
+			
+			if proc.returncode != 0:
+				# kraft command failed - read error logs
+				print(f"⚠ ERROR: Unikraft failed to start! Exit code: {proc.returncode}")
+				if os.path.exists(unikraft_stderr_log):
+					try:
+						with open(unikraft_stderr_log, 'r') as f:
+							errors = f.read()
+							if errors:
+								print("Unikraft stderr:")
+								print(errors)
+					except:
+						pass
+				if os.path.exists(unikraft_stdout_log):
+					try:
+						with open(unikraft_stdout_log, 'r') as f:
+							output = f.read()
+							if output:
+								print("Unikraft stdout:")
+								print(output)
+					except:
+						pass
+				return None
+			else:
+				# kraft command succeeded - check if unikernel is running
+				if ps_check.returncode == 0 and ps_check.stdout:
+					# Check if there are running unikernels
+					running_count = len([line for line in ps_check.stdout.split('\n') if line.strip() and not line.startswith('NAME')])
+					if running_count > 0:
+						print(f"✓ Unikraft unikernel is running ({running_count} instance(s))")
+						# Return a dummy process object to indicate success
+						# We'll clean it up later using kraft ps/remove
+						class DummyProc:
+							def __init__(self):
+								self.pid = None
+							def poll(self):
+								# Check if still running
+								ps_check = subprocess.run([kraft_path, 'ps'], 
+								                         capture_output=True, text=True, check=False)
+								if ps_check.returncode == 0 and ps_check.stdout:
+									running = len([line for line in ps_check.stdout.split('\n') 
+									              if line.strip() and not line.startswith('NAME')])
+									return None if running > 0 else 0
+								return 0
+						return DummyProc()
+					else:
+						# Unikernel may have exited immediately (e.g., helloworld just prints and exits)
+						# Check logs to see what happened
+						output_text = ""
+						if os.path.exists(unikraft_stdout_log):
+							try:
+								with open(unikraft_stdout_log, 'r') as f:
+									output_text = f.read()
+							except:
+								pass
+						
+						# If using helloworld, it's expected to exit immediately
+						if isinstance(image_path, str) and image_path == 'unikraft.org/helloworld':
+							print("⚠ Warning: 'helloworld' package started but exited immediately (this is expected)")
+							print("           It just prints 'Hello from Unikraft!' and exits.")
+							print("           For echo server testing, use: --app-path ./unikraft-echo-server")
+							if output_text:
+								print("Unikraft output:")
+								print(output_text)
+							return None
+						else:
+							print("⚠ Warning: kraft command succeeded but no unikernels are running")
+							if output_text:
+								print("Unikraft output:")
+								print(output_text)
+							return None
+				else:
+					print("✓ Unikraft started (checking status...)")
+					# Assume it's running if kraft command succeeded
+					class DummyProc:
+						def __init__(self):
+							self.pid = None
+						def poll(self):
+							# Check if still running
+							ps_check = subprocess.run([kraft_path, 'ps'], 
+							                         capture_output=True, text=True, check=False)
+							if ps_check.returncode == 0 and ps_check.stdout:
+								running = len([line for line in ps_check.stdout.split('\n') 
+								              if line.strip() and not line.startswith('NAME')])
+								return None if running > 0 else 0
+							return 0
+					return DummyProc()
+		else:
+			subprocess.check_call(cmd)
+			return None
+	
+	# Use kraft run if we have the app path (local app directory)
+	if app_path and os.path.isdir(app_path):
+		# Check if it's a valid Unikraft project
+		has_kraftfile = os.path.isfile(os.path.join(app_path, 'Kraftfile')) or \
+		                os.path.isfile(os.path.join(app_path, 'kraft.yaml')) or \
+		                os.path.isdir(os.path.join(app_path, '.unikraft')) or \
+		                os.path.isfile(os.path.join(app_path, 'Makefile'))
+		
+		if has_kraftfile:
+			cmd = [kraft_path, 'run']
+			
+			if memory:
+				cmd.extend(['--memory', memory])
+			
+			# Note: kraft run doesn't have --accel flag
+			# KVM is enabled by default if available
+			# Use --disable-acceleration only if KVM should be disabled
+			if not kvm or not os.path.exists('/dev/kvm'):
+				cmd.append('--disable-acceleration')
+			
+			if nographic:
+				cmd.append('--nographic')
+			
+			if not network:
+				cmd.append('--no-network')
+			elif use_tap:
+				# Configure TAP networking for local app
+				# First, ensure the kraft0 network exists
+				net_check = subprocess.run([kraft_path, 'net', 'list', 'kraft0'], 
+				                          capture_output=True, text=True, check=False)
+				if net_check.returncode != 0:
+					# Network doesn't exist, try to create it with sudo
+					print("Creating kraft0 network for TAP networking...")
+					# Try with sudo since network creation may need privileges
+					net_create = subprocess.run(['sudo', kraft_path, 'net', 'create', 'kraft0'], 
+					                           capture_output=True, text=True, check=False)
+					if net_create.returncode != 0:
+						print(f"Warning: Could not create kraft0 network: {net_create.stderr}")
+						print("         Trying without network specification (kraft will use default networking)")
+						# Don't add --network flag, let kraft handle it automatically
+					else:
+						print("✓ kraft0 network created")
+						# Use kraft's network with IP address
+						# kraft network format: <network>[:ip[/mask][:gw[:dns0[:dns1[:hostname[:domain]]]]]]
+						cmd.extend(['--network', 'kraft0:192.168.100.2/24'])
+				else:
+					# Network exists, use it
+					cmd.extend(['--network', 'kraft0:192.168.100.2/24'])
+				print("Note: TAP networking configured for Unikraft")
+				print("      Network: bridge:br0")
+				print("      Guest IP: 192.168.100.2")
+			
+			print("=" * 50)
+			print("Starting Unikraft in QEMU")
+			print("=" * 50)
+			print(f"Running: {' '.join(cmd)}")
+			print("Press Ctrl+A then X to exit QEMU\n")
+			
+			subprocess.check_call(cmd, cwd=app_path)
+			return
 	else:
 		# Manual QEMU command if we have image path
 		if not image_path or not os.path.isfile(image_path):
@@ -1638,7 +2126,7 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 # ============================================================================
 
 #open('/tmp/root.cpio.gz', 'wb')
-if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv:
+if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv or '--build-unikraft' in sys.argv:
 	# Unikraft mode
 	app_name = 'helloworld'
 	app_path = None
@@ -1648,6 +2136,7 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv:
 	network = '--no-network' not in sys.argv
 	
 	# Parse app name if provided
+	# Support @test_echo_server.c syntax for app_path
 	for i, arg in enumerate(sys.argv):
 		if arg == '--app' and i + 1 < len(sys.argv):
 			app_name = sys.argv[i + 1]
@@ -1655,6 +2144,22 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv:
 			app_path = sys.argv[i + 1]
 		elif arg == '--memory' and i + 1 < len(sys.argv):
 			memory = sys.argv[i + 1]
+		elif arg.startswith('@'):
+			# Handle @test_echo_server.c syntax - treat as app_path if it's a directory
+			test_path = arg[1:]  # Remove @ prefix
+			if os.path.isdir(test_path):
+				app_path = test_path
+			elif test_path.endswith('.c'):
+				# If it's a C file, use directory containing it or create app based on filename
+				test_dir = os.path.dirname(test_path) if os.path.dirname(test_path) else '.'
+				test_basename = os.path.splitext(os.path.basename(test_path))[0]
+				# Try to find unikraft app directory
+				potential_app_path = f'./unikraft-{test_basename}'
+				if os.path.isdir(potential_app_path):
+					app_path = potential_app_path
+				else:
+					app_name = test_basename
+					app_path = None
 	
 	if '--setup-unikraft' in sys.argv:
 		app_path = setup_unikraft_app(app_name, app_path)
@@ -1665,17 +2170,124 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv:
 	if '--build-unikraft' in sys.argv:
 		if app_path is None:
 			app_path = f'./unikraft-{app_name}'
-		image_path = build_unikraft(app_path)
+		# Determine package name
+		common_packages = ['helloworld', 'nginx', 'redis', 'sqlite', 'python3']
+		if app_name and app_name.lower() in common_packages:
+			package_name = f'unikraft.org/{app_name.lower()}'
+		else:
+			# If --run is also specified, warn that helloworld doesn't have networking
+			if '--run' in sys.argv:
+				print("WARNING: The 'helloworld' package doesn't include networking or an echo server!")
+				print("         It just prints 'Hello from Unikraft!' and exits.")
+				print("         For echo server testing, you need to build a custom Unikraft app.")
+				print("         Continuing with helloworld (packets will not echo back)...")
+				package_name = 'unikraft.org/helloworld'
+			else:
+				package_name = 'unikraft.org/helloworld'
+		image_path = build_unikraft(app_path, app_name=app_name, package_name=package_name)
 		if image_path:
 			print(f"Build complete! Image: {image_path}")
+		else:
+			print("Build failed. Please install kraft tool:")
+			print("  # Recommended: Interactive installer")
+			print("  curl --proto '=https' --tlsv1.2 -sSf https://get.kraftkit.sh | sh")
+			print("")
+			print("  # Or for Debian/Ubuntu:")
+			print("  sudo apt-get update")
+			print("  sudo apt-get install ca-certificates curl gnupg lsb-release")
+			print("  sudo mkdir -p /etc/apt/keyrings")
+			print("  curl -fsSL https://deb.pkg.kraftkit.sh/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/unikraft.gpg")
+			print("  echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/unikraft.gpg] https://deb.pkg.kraftkit.sh /\" | sudo tee /etc/apt/sources.list.d/unikraft.list > /dev/null")
+			print("  sudo apt-get update")
+			print("  sudo apt-get install kraftkit")
+			print("")
+			print("  # Or download binary from: https://github.com/unikraft/kraftkit/releases/latest")
+			sys.exit(1)
+		# Always exit after building
+		# Note: --run flag is not compatible with Unikraft mode
+		if '--run' in sys.argv:
+			print("Warning: --run flag ignored when using Unikraft mode")
+			print("         Use --unikraft (without --run) to run Unikraft in QEMU")
 		sys.exit(0)
 	
-	# Run Unikraft
-	run_unikraft_qemu(app_path=app_path, app_name=app_name, memory=memory,
-	                  kvm=kvm, nographic=nographic, network=network)
-	sys.exit(0)
+	# Run Unikraft (only if --unikraft or --run-unikraft, not just --build-unikraft)
+	if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv:
+		# Check if echo-server app exists and should be used (before building/running)
+		echo_server_path = './unikraft-echo-server'
+		if '--run' in sys.argv and os.path.isdir(echo_server_path):
+			# Auto-detect and use echo-server app for testing
+			# Only override if using default helloworld or if app_path doesn't exist
+			if (app_path is None or not os.path.isdir(app_path) or 
+			    'helloworld' in app_path.lower() or app_name == 'helloworld' or
+			    (app_name and 'test_echo_server' in app_name.lower())):
+				print("Note: Auto-detected local 'unikraft-echo-server' app for echo server testing")
+				app_path = echo_server_path
+				app_name = 'echo-server'
+				# Clear any package_name that might have been set
+				package_name = None
+		
+		# If --run is also specified, run Unikraft in background and continue to test script
+		if '--run' in sys.argv:
+			print("Running Unikraft in background for test script execution...")
+			# Make sure we're using echo-server app if it exists
+			echo_server_path = './unikraft-echo-server'
+			if os.path.isdir(echo_server_path):
+				current_app_path = app_path if app_path else f'./unikraft-{app_name}'
+				if current_app_path != echo_server_path and (
+				    app_path is None or not os.path.isdir(app_path) or 
+				    'helloworld' in current_app_path.lower() or
+				    app_name == 'helloworld' or
+				    (app_name and 'test_echo_server' in app_name.lower())):
+					print("Note: Using local 'unikraft-echo-server' app for echo server testing")
+					app_path = echo_server_path
+					app_name = 'echo-server'
+			
+			use_tap = '--tap' in sys.argv
+			unikraft_proc = run_unikraft_qemu(app_path=app_path, app_name=app_name, memory=memory,
+			                                  kvm=kvm, nographic=nographic, network=network, detach=True, use_tap=use_tap)
+			if unikraft_proc is None:
+				print("Error: Failed to start Unikraft in background")
+				print("       Check the error messages above for details")
+				sys.exit(1)
+			# Store PID in a file for cleanup
+			unikraft_pid_file = '/tmp/mklinux_unikraft.pid'
+			try:
+				with open(unikraft_pid_file, 'w') as f:
+					f.write(str(unikraft_proc.pid))
+			except:
+				pass
+			# Give Unikraft a moment to start and verify it's running
+			print("Waiting for Unikraft to initialize...")
+			for i in range(5):
+				time.sleep(1)
+				if unikraft_proc.poll() is not None:
+					print(f"⚠ ERROR: Unikraft process exited! Exit code: {unikraft_proc.returncode}")
+					# Try to read error logs
+					unikraft_stderr_log = '/tmp/unikraft_stderr.log'
+					if os.path.exists(unikraft_stderr_log):
+						try:
+							with open(unikraft_stderr_log, 'r') as f:
+								errors = f.read()
+								if errors:
+									print("Unikraft stderr:")
+									print(errors)
+						except:
+							pass
+					sys.exit(1)
+				print(f"  {i+1}/5 seconds...")
+			print("✓ Unikraft appears to be running")
+			# Continue to --run block to execute test script
+		else:
+			# Run Unikraft in foreground
+			use_tap = '--tap' in sys.argv
+			run_unikraft_qemu(app_path=app_path, app_name=app_name, memory=memory,
+			                  kvm=kvm, nographic=nographic, network=network, use_tap=use_tap)
+			sys.exit(0)
 
 if '--run' in sys.argv:
+	# Check if we're in Unikraft mode
+	use_unikraft = '--unikraft' in sys.argv or '--run-unikraft' in sys.argv
+	
 	# Check if a test script is provided (starts with @)
 	test_script = None
 	test_script_args = []
@@ -1694,7 +2306,7 @@ if '--run' in sys.argv:
 			# Skip flags that belong to mklinux.py (like --kvm, --nographic)
 			continue
 	
-	# If test script provided, run QEMU in background
+	# If test script provided
 	if test_script:
 		# Resolve test script path
 		if not os.path.isabs(test_script):
@@ -1705,6 +2317,111 @@ if '--run' in sys.argv:
 			print(f"Error: Test script not found: {test_script}")
 			sys.exit(1)
 		
+		# If using Unikraft, QEMU is already running in background
+		# Just run the test script
+		if use_unikraft:
+			print("=" * 50)
+			print("Running test script with Unikraft")
+			print("=" * 50)
+			print(f"Test script: {test_script}")
+			if test_script_args:
+				print(f"Arguments: {' '.join(test_script_args)}")
+			print("=" * 50)
+			print()
+			
+			# Check if test script is a C file - compile it if needed
+			test_executable = test_script
+			compilation_failed = False
+			if test_script.endswith('.c'):
+				# Compile the C file
+				test_executable = test_script[:-2]  # Remove .c extension
+				if not os.path.isfile(test_executable) or os.path.getmtime(test_script) > os.path.getmtime(test_executable):
+					print(f"Compiling {test_script}...")
+					compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra']
+					try:
+						subprocess.check_call(compile_cmd)
+						print(f"Compiled successfully: {test_executable}")
+					except subprocess.CalledProcessError as e:
+						print(f"Error: Failed to compile {test_script}")
+						compilation_failed = True
+					except Exception as e:
+						print(f"Error during compilation: {e}")
+						compilation_failed = True
+				else:
+					print(f"Using existing compiled binary: {test_executable}")
+			
+			# Run the test script
+			if not compilation_failed:  # Only run if compilation succeeded (or not needed)
+				try:
+					if test_script.endswith('.c'):
+						# Run compiled C binary
+						test_cmd = [test_executable] + test_script_args
+					elif test_script.endswith('.py'):
+						# Run Python script
+						test_cmd = ['python3', test_script] + test_script_args
+					else:
+						# Regular script file (shell, etc.)
+						# Make script executable if needed
+						os.chmod(test_script, os.stat(test_script).st_mode | 0o111)
+						test_cmd = [test_script] + test_script_args
+					
+					result = subprocess.run(test_cmd, check=False)
+					exit_code = result.returncode
+				except Exception as e:
+					print(f"Error running test script: {e}")
+					exit_code = 1
+			
+			# Cleanup: terminate Unikraft unikernel
+			print("\nCleaning up Unikraft unikernel...")
+			try:
+				# Use kraft ps to find running unikernels
+				kraft_path = shutil.which('kraft')
+				if kraft_path:
+					ps_result = subprocess.run([kraft_path, 'ps'], 
+					                          capture_output=True, text=True, check=False)
+					if ps_result.returncode == 0 and ps_result.stdout:
+						# Parse output to find running unikernels
+						lines = ps_result.stdout.strip().split('\n')
+						if len(lines) > 1:  # Header + at least one instance
+							for line in lines[1:]:  # Skip header
+								if line.strip():
+									# Extract name (first column)
+									parts = line.split()
+									if parts:
+										unikernel_name = parts[0]
+										# Remove the unikernel
+										remove_result = subprocess.run([kraft_path, 'remove', unikernel_name], 
+										                              capture_output=True, text=True, check=False)
+										if remove_result.returncode == 0:
+											print(f"  Removed Unikraft unikernel: {unikernel_name}")
+										else:
+											print(f"  Could not remove {unikernel_name}: {remove_result.stderr}")
+					else:
+						print("  No running Unikraft unikernels found")
+				
+				# Also try to read PID from file (for old-style cleanup)
+				unikraft_pid_file = '/tmp/mklinux_unikraft.pid'
+				if os.path.exists(unikraft_pid_file):
+					try:
+						with open(unikraft_pid_file, 'r') as f:
+							pid = int(f.read().strip())
+						try:
+							os.kill(pid, signal.SIGTERM)
+							print(f"  Terminated kraft process (PID: {pid})")
+						except ProcessLookupError:
+							pass
+						except:
+							pass
+						os.remove(unikraft_pid_file)
+					except:
+						pass
+			except Exception as e:
+				print(f"  Note: Could not clean up Unikraft: {e}")
+			
+			sys.exit(exit_code)
+		
+		# Regular Linux kernel mode - run QEMU in background
+		# (test_script is already resolved and checked above)
 		print("=" * 50)
 		print("Starting QEMU (background)")
 		print("=" * 50)
@@ -1739,9 +2456,6 @@ if '--run' in sys.argv:
 			if serial_idx + 1 < len(cmd):
 				cmd.pop(serial_idx)  # Remove '-serial'
 				cmd.pop(serial_idx)  # Remove the argument
-		
-		if '-nographic' not in cmd and '--nographic' not in sys.argv:
-			cmd.append('-nographic')
 		
 		# Configure serial console to write to a file
 		# Since QEMU runs with sudo, we need to create the file with sudo first
@@ -1944,9 +2658,9 @@ if '--run' in sys.argv:
 			stdout_output = ""
 			stderr_output = ""
 			try:
-				with open(qemu_stdout_log, 'r') as f:
+				with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 					stdout_output = f.read()
-				with open(qemu_stderr_log, 'r') as f:
+				with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 					stderr_output = f.read()
 			except:
 				pass
@@ -1987,7 +2701,7 @@ if '--run' in sys.argv:
 			try:
 				stdout_file.flush()
 				stderr_file.flush()
-				with open(qemu_stderr_log, 'r') as f:
+				with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 					errors = f.read()
 				if errors:
 					print("QEMU stderr:")
@@ -2021,6 +2735,7 @@ if '--run' in sys.argv:
 						print(f"⚠ WARNING: TAP interface '{tap_interface}' is DOWN")
 						print(f"           Trying to bring it up...")
 						subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'up'], check=False)
+						subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'promisc', 'on'], check=False)
 						time.sleep(1)
 						# Recheck
 						tap_result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
@@ -2036,7 +2751,7 @@ if '--run' in sys.argv:
 					
 					# Check for actual QEMU errors (more important than carrier status)
 					try:
-						with open(qemu_stderr_log, 'r') as f:
+						with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 							errors = f.read()
 						if errors and ('tap' in errors.lower() or 'permission' in errors.lower() or 'tun' in errors.lower() or 'denied' in errors.lower()):
 							print(f"⚠ QEMU errors related to TAP:")
@@ -2060,9 +2775,9 @@ if '--run' in sys.argv:
 				stdout_output = ""
 				stderr_output = ""
 				try:
-					with open(qemu_stdout_log, 'r') as f:
+					with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 						stdout_output = f.read()
-					with open(qemu_stderr_log, 'r') as f:
+					with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 						stderr_output = f.read()
 				except:
 					pass
@@ -2087,7 +2802,7 @@ if '--run' in sys.argv:
 			
 			# Check for QEMU errors first
 			try:
-				with open(qemu_stderr_log, 'r') as f:
+				with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 					qemu_errors = f.read()
 				if qemu_errors:
 					print("QEMU stderr output:")
@@ -2100,7 +2815,7 @@ if '--run' in sys.argv:
 				pass
 			
 			try:
-				with open(qemu_stdout_log, 'r') as f:
+				with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 					console_output = f.read()
 				# For minikraft, console output is in qemu_stdout_log
 				
@@ -2278,7 +2993,7 @@ if '--run' in sys.argv:
 			if not use_minikraft:
 				print("Checking Linux guest console output for network setup...")
 				try:
-					with open(qemu_stdout_log, 'r') as f:
+					with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 						console_output = f.read()
 					
 					# Look for network setup messages (may be mixed with kernel messages)
@@ -2426,7 +3141,7 @@ if '--run' in sys.argv:
 				network_device_started = False
 				for wait_check in range(10):  # Wait up to 10 seconds
 					try:
-						with open(qemu_stdout_log, 'r') as f:
+						with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 							console_output = f.read()
 						
 						# Check if network device started
@@ -2457,7 +3172,7 @@ if '--run' in sys.argv:
 				# Verify virtio-net is receiving packets by checking for any RX activity
 				print("  Checking if virtio-net device is receiving packets...")
 				try:
-					with open(qemu_stdout_log, 'r') as f:
+					with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 						console_output = f.read()
 					# Look for any indication that packets are being processed
 					if "uk_netdev_rx_one" in console_output:
@@ -2476,7 +3191,7 @@ if '--run' in sys.argv:
 								wake_sock.close()
 								time.sleep(1)  # Give minikraft time to process
 								# Check console again
-								with open(qemu_stdout_log, 'r') as f:
+								with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 									console_output2 = f.read()
 								if "pkt=NOT_NULL" in console_output2:
 									print("  ✓ Virtio-net device received wake-up packet!")
@@ -2528,7 +3243,7 @@ if '--run' in sys.argv:
 							try:
 								# Read console output after sending packet
 								time.sleep(0.5)  # Give minikraft time to process
-								with open(qemu_stdout_log, 'r') as f:
+								with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 									console_output = f.read()
 								# Look for any indication minikraft received a packet
 								lines = console_output.split('\n')

@@ -2,6 +2,7 @@
  * Implements basic PCI configuration space read/write for virtio devices
  */
 
+#include "../include/pci.h"
 #include "../include/uk/print.h"
 #include "../include/uk/errno.h"
 #include <stdint.h>
@@ -155,5 +156,51 @@ int pci_find_virtio_net(uint8_t *bus, uint8_t *device, uint8_t *function) {
         }
     }
     return -1; /* Not found (normal on real hardware) */
+}
+
+/* Find PCI capability by ID */
+/* Returns capability offset (0 if not found) */
+uint8_t pci_find_capability(uint8_t bus, uint8_t device, uint8_t function, uint8_t cap_id) {
+    /* Read capability pointer from status register */
+    uint16_t status = pci_config_read16(bus, device, function, 0x04);
+    if (!(status & 0x10)) {
+        /* Capability list not supported */
+        return 0;
+    }
+    
+    /* Get capability list pointer (offset 0x34 in PCI config space) */
+    uint8_t cap_ptr = pci_config_read8(bus, device, function, PCI_CAPABILITY_LIST);
+    if (cap_ptr == 0 || cap_ptr == 0xFF) {
+        return 0; /* No capabilities */
+    }
+    
+    /* Scan capability list */
+    uint8_t next = cap_ptr;
+    int iterations = 0;
+    while (next != 0 && iterations < 48) { /* Max 48 capabilities */
+        uint8_t offset = next;
+        uint8_t id = pci_config_read8(bus, device, function, offset);
+        
+        /* Debug: log all capabilities found (only first few to avoid spam) */
+        if (iterations < 5) { /* Limit logging */
+            /* Use printf-style logging if available, otherwise skip */
+            /* uk_pr_info("pci_find_capability: Found capability at offset 0x%x, ID=0x%x (looking for 0x%x)\n",
+                       offset, id, cap_id); */
+        }
+        
+        if (id == cap_id) {
+            return offset; /* Found */
+        }
+        
+        /* Get next capability pointer */
+        next = pci_config_read8(bus, device, function, offset + 1);
+        if (next < 0x40) {
+            /* Invalid pointer - capability list ends */
+            break;
+        }
+        iterations++;
+    }
+    
+    return 0; /* Not found */
 }
 

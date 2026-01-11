@@ -17,5 +17,15 @@ uint32_t pci_read_bar(uint8_t bus, uint8_t device, uint8_t function, uint8_t bar
 /* Find virtio-net device */
 int pci_find_virtio_net(uint8_t *bus, uint8_t *device, uint8_t *function);
 
+/* PCI capability scanning */
+#define PCI_CAPABILITY_LIST 0x34
+#define PCI_CAP_ID_VIRTIO_PCI_COMMON 0x09
+#define PCI_CAP_ID_VIRTIO_PCI_NOTIFY 0x02
+#define PCI_CAP_ID_VIRTIO_PCI_ISR 0x03
+#define PCI_CAP_ID_VIRTIO_PCI_DEVICE 0x04
+
+/* Find PCI capability */
+uint8_t pci_find_capability(uint8_t bus, uint8_t device, uint8_t function, uint8_t cap_id);
+
 #endif /* __PCI_H__ */
 

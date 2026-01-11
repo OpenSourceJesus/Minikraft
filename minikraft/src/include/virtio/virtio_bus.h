@@ -62,11 +62,26 @@ struct virtio_dev {
 extern uint32_t virtio_pci_legacy_base;
 extern int virtio_bar_is_io_space;
 
+/* Modern PCI capability offsets (exported from virtio_bus.c) */
+extern uint8_t virtio_pci_common_cap;
+extern uint8_t virtio_pci_notify_cap;
+extern uint8_t virtio_pci_isr_cap;
+extern uint8_t virtio_pci_device_cap;
+extern uint32_t virtio_pci_notify_offset_multiplier;
+
 /* Legacy PCI access functions */
 uint32_t virtio_pci_legacy_read32(uint32_t offset);
 void virtio_pci_legacy_write32(uint32_t offset, uint32_t value);
 uint16_t virtio_pci_legacy_read16(uint32_t offset);
 void virtio_pci_legacy_write16(uint32_t offset, uint16_t value);
+
+/* Modern PCI access functions */
+uint32_t virtio_pci_modern_read32(uint8_t cap_offset, uint8_t offset);
+void virtio_pci_modern_write32(uint8_t cap_offset, uint8_t offset, uint32_t value);
+uint16_t virtio_pci_modern_read16(uint8_t cap_offset, uint8_t offset);
+void virtio_pci_modern_write16(uint8_t cap_offset, uint8_t offset, uint16_t value);
+uint8_t virtio_pci_modern_read8(uint8_t cap_offset, uint8_t offset);
+void virtio_pci_modern_write8(uint8_t cap_offset, uint8_t offset, uint8_t value);
 
 /* Functions */
 __u64 virtio_feature_get(struct virtio_dev *vdev);

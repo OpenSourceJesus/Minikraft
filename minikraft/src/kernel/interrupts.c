@@ -13,20 +13,31 @@ static void network_irq_handler(void) {
     extern void console_puts_serial(const char *s);
     console_puts_serial("[IRQ] Network interrupt received (IRQ 11)\n");
     
+    /* Send EOI to PIC to acknowledge interrupt */
+    extern void pic_send_eoi(uint8_t irq);
+    pic_send_eoi(11);
+    
     if (network_interrupt_handler) {
         network_interrupt_handler();
     }
 }
 
 void register_network_interrupt_handler(void (*handler)(void)) {
+    console_puts_serial("[INTERRUPTS] Inside register_network_interrupt_handler, step 1\n");
     network_interrupt_handler = handler;
+    console_puts_serial("[INTERRUPTS] Inside register_network_interrupt_handler, step 2\n");
     
     /* Register IRQ 11 handler (interrupt 43 after PIC remapping) */
+    console_puts_serial("[INTERRUPTS] About to call register_interrupt_handler(43)\n");
     register_interrupt_handler(43, network_irq_handler);
+    console_puts_serial("[INTERRUPTS] After register_interrupt_handler(43)\n");
     
     /* Enable IRQ 11 in PIC */
+    console_puts_serial("[INTERRUPTS] About to call pic_enable_irq(11)\n");
     pic_enable_irq(11);
+    console_puts_serial("[INTERRUPTS] After pic_enable_irq(11)\n");
     
     console_puts_serial("[INTERRUPTS] Network interrupt handler registered (IRQ 11)\n");
+    console_puts_serial("[INTERRUPTS] Returning from register_network_interrupt_handler\n");
 }
 
