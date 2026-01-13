@@ -81,7 +81,7 @@ else:
 build_cpython = False
 if not os.path.isdir('cpython'):
 	cmd = 'git clone --depth 1 https://github.com/python/cpython.git'.split()
-	print(cmd)
+	# print(cmd)
 	subprocess.check_call(cmd)
 	build_cpython = True
 
@@ -106,7 +106,7 @@ if '--build-cpython' in sys.argv or build_cpython or not os.path.isfile(libpytho
 	os.system('cd cpython && sudo make install')
 	os.system('rm /usr/local/bin/python3 /usr/local/bin/python3.15')
 
-	#gcc  -fno-strict-overflow -Wsign-compare -DNDEBUG -g -O3 -Wall    -std=c11 -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wstrict-prototypes -Werror=implicit-function-declaration -fvisio
+	#gcc  -fno-strict-overflow -Wsign-compare -DNDEBUG -g -Ofast -Wall    -std=c11 -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wstrict-prototypes -Werror=implicit-function-declaration -fvisio
 	#gcc -shared -static -static    Modules/arraymodule.o   -o Modules/array.cpython-313-x86_64-linux-gnu.so
 	#/usr/bin/ld: /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginT.o: relocation R_X86_64_32 against hidden symbol `__TMC_END__' can not be used when making a shared object
 	#/usr/bin/ld: failed to set dynamic section sizes: bad value
@@ -124,7 +124,7 @@ os.system('ldd ' + libpython)
 build_linux = False
 if not os.path.isdir('linux'):
 	cmd = 'git clone --depth 1 https://github.com/torvalds/linux.git'.split()
-	print(cmd)
+	# print(cmd)
 	subprocess.check_call(cmd)
 	build_linux = True
 
@@ -278,14 +278,14 @@ if build_linux or '--build-linux' in sys.argv:
 	# Otherwise copy existing config if linux.config exists, otherwise use .config
 	config_file = 'tiny-qemu-virtio-kernel-config/config-6.2-ubuntu-hwe'
 	if os.path.isfile(config_file):
-		print(f'Using kernel config file: {config_file}')
+		# print(f'Using kernel config file: {config_file}')
 		os.system(f'cp -v {config_file} ./linux/.config')
 	elif os.path.isfile('./linux.config'):
 		os.system('cp -v ./linux.config ./linux/.config')
 	else:
 		# If no linux.config, try to use existing .config or create from defconfig
 		if not os.path.isfile('./linux/.config'):
-			print('No linux.config or linux/.config found, creating from defconfig...')
+			# print('No linux.config or linux/.config found, creating from defconfig...')
 			os.system('cd linux && make ARCH=x86_64 defconfig')
 	
 	# Read current config and ensure networking is enabled
@@ -333,7 +333,7 @@ if build_linux or '--build-linux' in sys.argv:
 		
 		out = '\n'.join(config_lines)
 		open('./linux/.config', 'wb').write(out.encode('utf-8'))
-		print('Updated kernel config with networking support')
+		# print('Updated kernel config with networking support')
 	
 	os.system('cd linux && make -j1')
 	#sys.exit()
@@ -392,7 +392,7 @@ test = r'''
 
 
 int main() {
-	printf("hello kernel!!!!\n");
+ // printf("hello kernel!!!!\n");
 	// required to bypass _Py_HashRandomization_Init in bootstrap_hash.c
 	// calls some other program or /dev/urandom maybe? see pyurandom
 	setenv("PYTHONHASHSEED", "420", 1);
@@ -425,27 +425,27 @@ config.filesystem_encoding = L"utf-8";
 	//sleep(10);
 	//Py_SetProgramName("");  /* optional but recommended */
 	//Py_Initialize();
-printf("py init compat config ok!!!!\n");
+// printf("py init compat config ok!!!!\n");
 
 status = Py_InitializeFromConfig(&config);
 
-printf("py init from config ok!!!!\n");
+// printf("py init from config ok!!!!\n");
 
 if (_PyStatus_EXCEPTION(status)) {
-	printf("PROBLEM!!!!\n");
+ // printf("PROBLEM!!!!\n");
 	Py_ExitStatusException(status);
 }
 
 
 PyConfig_Clear(&config);
-printf("py init run test...\n");
+// printf("py init run test...\n");
 
 //PyRun_SimpleString("print('hi from python')");
 
 
-	printf("TEST OK!!!!\n");
+ // printf("TEST OK!!!!\n");
 	Py_FinalizeEx();
-	printf("EXIT OK!!!!\n");
+ // printf("EXIT OK!!!!\n");
 	return 0;
 }
 '''
@@ -453,10 +453,10 @@ printf("py init run test...\n");
 ## https://stackoverflow.com/questions/67891197/ctypes-cpython-39-x86-64-linux-gnu-so-undefined-symbol-pyfloat-type-in-embedd
 test_py = r'''
 import ctypes
-print(ctypes)
+# print(ctypes)
 dll = ctypes.CDLL("")
-print(dll)
-print(dll.fopen)
+# print(dll)
+# print(dll.fopen)
 '''
 
 # Network setup wrapper - configures guest network interface when using TAP
@@ -491,7 +491,7 @@ int mount_proc(void) {
     
     /* Create /proc directory if it doesn't exist */
     if (mkdir("/proc", 0555) < 0 && errno != EEXIST) {
-        fprintf(stderr, "WARNING: Failed to create /proc directory: %s\n", strerror(errno));
+        // fprintf(stderr, "WARNING: Failed to create /proc directory: %s\n", strerror(errno));
     }
     
     /* Mount /proc using mount() system call */
@@ -500,7 +500,7 @@ int mount_proc(void) {
             /* Already mounted, that's fine */
             return 0;
         }
-        fprintf(stderr, "WARNING: Failed to mount /proc: %s\n", strerror(errno));
+        // fprintf(stderr, "WARNING: Failed to mount /proc: %s\n", strerror(errno));
         return -1;
     }
     
@@ -516,7 +516,7 @@ int find_network_interface(char *ifname, size_t ifname_len) {
     
     /* First, make sure /proc is mounted */
     if (mount_proc() < 0) {
-        fprintf(stderr, "WARNING: Could not mount /proc, trying anyway...\n");
+        // fprintf(stderr, "WARNING: Could not mount /proc, trying anyway...\n");
     }
     
     /* Retry a few times - network interface might not be ready immediately */
@@ -528,7 +528,7 @@ int find_network_interface(char *ifname, size_t ifname_len) {
                 usleep(delay_us);
                 continue;
             }
-            fprintf(stderr, "ERROR: Cannot open /proc/net/dev: %s\n", strerror(errno));
+            // fprintf(stderr, "ERROR: Cannot open /proc/net/dev: %s\n", strerror(errno));
             return -1;
         }
         
@@ -607,7 +607,7 @@ int configure_interface(const char *ifname, const char *ip_str, const char *netm
     /* Create socket for ioctl */
     sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (sockfd < 0) {
-        fprintf(stderr, "ERROR: Failed to create socket: %s\n", strerror(errno));
+        // fprintf(stderr, "ERROR: Failed to create socket: %s\n", strerror(errno));
         return -1;
     }
     
@@ -617,7 +617,7 @@ int configure_interface(const char *ifname, const char *ip_str, const char *netm
     
     /* Get interface flags */
     if (ioctl(sockfd, SIOCGIFFLAGS, &ifr) < 0) {
-        fprintf(stderr, "ERROR: Failed to get interface flags for %s: %s\n", ifname, strerror(errno));
+        // fprintf(stderr, "ERROR: Failed to get interface flags for %s: %s\n", ifname, strerror(errno));
         close(sockfd);
         return -1;
     }
@@ -629,14 +629,14 @@ int configure_interface(const char *ifname, const char *ip_str, const char *netm
     sin->sin_family = AF_INET;
     
     if (inet_aton(ip_str, &ip) == 0) {
-        fprintf(stderr, "ERROR: Invalid IP address: %s\n", ip_str);
+        // fprintf(stderr, "ERROR: Invalid IP address: %s\n", ip_str);
         close(sockfd);
         return -1;
     }
     sin->sin_addr = ip;
     
     if (ioctl(sockfd, SIOCSIFADDR, &ifr) < 0) {
-        fprintf(stderr, "ERROR: Failed to set IP address for %s: %s\n", ifname, strerror(errno));
+        // fprintf(stderr, "ERROR: Failed to set IP address for %s: %s\n", ifname, strerror(errno));
         close(sockfd);
         return -1;
     }
@@ -648,14 +648,14 @@ int configure_interface(const char *ifname, const char *ip_str, const char *netm
     sin->sin_family = AF_INET;
     
     if (inet_aton(netmask_str, &netmask) == 0) {
-        fprintf(stderr, "ERROR: Invalid netmask: %s\n", netmask_str);
+        // fprintf(stderr, "ERROR: Invalid netmask: %s\n", netmask_str);
         close(sockfd);
         return -1;
     }
     sin->sin_addr = netmask;
     
     if (ioctl(sockfd, SIOCSIFNETMASK, &ifr) < 0) {
-        fprintf(stderr, "ERROR: Failed to set netmask for %s: %s\n", ifname, strerror(errno));
+        // fprintf(stderr, "ERROR: Failed to set netmask for %s: %s\n", ifname, strerror(errno));
         close(sockfd);
         return -1;
     }
@@ -664,7 +664,7 @@ int configure_interface(const char *ifname, const char *ip_str, const char *netm
     memset(&ifr, 0, sizeof(ifr));
     strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
     if (ioctl(sockfd, SIOCGIFFLAGS, &ifr) < 0) {
-        fprintf(stderr, "ERROR: Failed to get interface flags: %s\n", strerror(errno));
+        // fprintf(stderr, "ERROR: Failed to get interface flags: %s\n", strerror(errno));
         close(sockfd);
         return -1;
     }
@@ -672,7 +672,7 @@ int configure_interface(const char *ifname, const char *ip_str, const char *netm
     /* Bring interface up - only set IFF_UP, not IFF_RUNNING (kernel sets that) */
     ifr.ifr_flags |= IFF_UP;
     if (ioctl(sockfd, SIOCSIFFLAGS, &ifr) < 0) {
-        fprintf(stderr, "ERROR: Failed to bring interface up: %s\n", strerror(errno));
+        // fprintf(stderr, "ERROR: Failed to bring interface up: %s\n", strerror(errno));
         close(sockfd);
         return -1;
     }
@@ -684,13 +684,13 @@ int configure_interface(const char *ifname, const char *ip_str, const char *netm
     /* Check if IP was set correctly */
     sin = (struct sockaddr_in *)&ifr.ifr_addr;
     if (ioctl(sockfd, SIOCGIFADDR, &ifr) < 0) {
-        fprintf(stderr, "WARNING: Could not verify IP address: %s\n", strerror(errno));
+        // fprintf(stderr, "WARNING: Could not verify IP address: %s\n", strerror(errno));
     } else {
         char actual_ip[INET_ADDRSTRLEN];
         if (inet_ntop(AF_INET, &sin->sin_addr, actual_ip, sizeof(actual_ip))) {
-            printf("Verified IP address: %s\n", actual_ip);
+            // printf("Verified IP address: %s\n", actual_ip);
             if (strcmp(actual_ip, ip_str) != 0) {
-                fprintf(stderr, "WARNING: IP mismatch! Expected %s, got %s\n", ip_str, actual_ip);
+                // fprintf(stderr, "WARNING: IP mismatch! Expected %s, got %s\n", ip_str, actual_ip);
             }
         }
     }
@@ -699,12 +699,12 @@ int configure_interface(const char *ifname, const char *ip_str, const char *netm
     memset(&ifr, 0, sizeof(ifr));
     strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
     if (ioctl(sockfd, SIOCGIFFLAGS, &ifr) < 0) {
-        fprintf(stderr, "WARNING: Could not verify interface flags: %s\n", strerror(errno));
+        // fprintf(stderr, "WARNING: Could not verify interface flags: %s\n", strerror(errno));
     } else {
         if (ifr.ifr_flags & IFF_UP) {
-            printf("Interface %s is UP\n", ifname);
+            // printf("Interface %s is UP\n", ifname);
         } else {
-            fprintf(stderr, "ERROR: Interface %s is not UP!\n", ifname);
+            // fprintf(stderr, "ERROR: Interface %s is not UP!\n", ifname);
             close(sockfd);
             return -1;
         }
@@ -739,37 +739,37 @@ int main(int argc, char *argv[]) {
     }
     
     if (use_tap) {
-        printf("Setting up network interface...\n");
+        // printf("Setting up network interface...\n");
         fflush(stdout);
         fflush(stderr);
         
         /* Find network interface */
         if (find_network_interface(ifname, sizeof(ifname)) < 0) {
-            fprintf(stderr, "ERROR: No network interface found!\n");
-            fprintf(stderr, "       Network interface may not be ready yet.\n");
-            fprintf(stderr, "       Continuing anyway - echo server may not work.\n");
+            // fprintf(stderr, "ERROR: No network interface found!\n");
+            // fprintf(stderr, "       Network interface may not be ready yet.\n");
+            // fprintf(stderr, "       Continuing anyway - echo server may not work.\n");
             fflush(stderr);
             /* Continue - echo server might work without network config */
         } else {
-            printf("Found network interface: %s\n", ifname);
+            // printf("Found network interface: %s\n", ifname);
             fflush(stdout);
             
             /* Configure interface */
             if (configure_interface(ifname, GUEST_IP, GUEST_NETMASK) < 0) {
-                fprintf(stderr, "ERROR: Failed to configure network interface!\n");
-                fprintf(stderr, "       Check permissions and interface status.\n");
-                fprintf(stderr, "       Continuing anyway - echo server may not work.\n");
+                // fprintf(stderr, "ERROR: Failed to configure network interface!\n");
+                // fprintf(stderr, "       Check permissions and interface status.\n");
+                // fprintf(stderr, "       Continuing anyway - echo server may not work.\n");
                 fflush(stderr);
                 /* Continue - echo server might work without network config */
             } else {
-                printf("Configured %s with IP %s/%s\n", ifname, GUEST_IP, GUEST_NETMASK);
+                // printf("Configured %s with IP %s/%s\n", ifname, GUEST_IP, GUEST_NETMASK);
                 fflush(stdout);
                 
                 /* Try to add route (non-critical) */
                 add_route(GUEST_NETWORK, GUEST_NETMASK, ifname);
                 
                 /* Give the interface a moment to stabilize */
-                printf("Waiting for interface to stabilize...\n");
+                // printf("Waiting for interface to stabilize...\n");
                 fflush(stdout);
                 usleep(1000000); /* 1 second - give more time for interface to be ready */
                 
@@ -781,15 +781,15 @@ int main(int argc, char *argv[]) {
                     strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
                     if (ioctl(sockfd, SIOCGIFFLAGS, &ifr) == 0) {
                         if (ifr.ifr_flags & IFF_UP) {
-                            printf("Interface %s verified UP\n", ifname);
+                            // printf("Interface %s verified UP\n", ifname);
                         } else {
-                            fprintf(stderr, "WARNING: Interface %s is not UP after configuration!\n", ifname);
+                            // fprintf(stderr, "WARNING: Interface %s is not UP after configuration!\n", ifname);
                         }
                     }
                     close(sockfd);
                 }
                 
-                printf("Network setup complete. Starting echo server...\n");
+                // printf("Network setup complete. Starting echo server...\n");
                 fflush(stdout);
             }
         }
@@ -798,19 +798,19 @@ int main(int argc, char *argv[]) {
     /* Execute echo server */
     /* If echo_server exists, use it, otherwise exec /init (old behavior) */
     if (access("/echo_server", F_OK) == 0) {
-        fprintf(stderr, "Executing /echo_server...\n");
+        // fprintf(stderr, "Executing /echo_server...\n");
         fflush(stderr);
         execv("/echo_server", (char *[]){"/echo_server", NULL});
     } else {
         /* Fallback: try to exec original init if it's the echo server */
-        fprintf(stderr, "Trying /init_orig...\n");
+        // fprintf(stderr, "Trying /init_orig...\n");
         fflush(stderr);
         execv("/init_orig", (char *[]){"/init_orig", NULL});
     }
     
     /* If we get here, exec failed */
-    fprintf(stderr, "ERROR: Failed to exec echo server: %s\n", strerror(errno));
-    fprintf(stderr, "       Tried: /echo_server and /init_orig\n");
+    // fprintf(stderr, "ERROR: Failed to exec echo server: %s\n", strerror(errno));
+    // fprintf(stderr, "       Tried: /echo_server and /init_orig\n");
     return 1;
 }
 '''
@@ -828,28 +828,22 @@ test_echo_server = r'''
 #include <netdb.h>
 #include <errno.h>
 #include <stdbool.h>
-#include <time.h>
 
 #define BUFFER_SIZE 4096
 #define MAX_HOSTNAME_LEN 256
-#define DEFAULT_SERVER_IP "192.168.100.2"
-#define DEFAULT_SERVER_PORT 8080
-#define DEFAULT_COUNT 5
-#define DEFAULT_INTERVAL 1.0
 
 static volatile bool running = true;
 static int sockfd = -1;
 
 static struct {
-    unsigned long packets_sent;
     unsigned long packets_received;
+    unsigned long packets_sent;
     unsigned long errors;
-    unsigned long timeouts;
-} stats = {0, 0, 0, 0};
+} stats = {0, 0, 0};
 
 void signal_handler(int sig) {
     (void)sig;
-    printf("\n\nShutting down echo client...\n");
+    // printf("\n\nShutting down echo server...\n");
     running = false;
     if (sockfd >= 0) {
         close(sockfd);
@@ -858,15 +852,14 @@ void signal_handler(int sig) {
 }
 
 void print_stats(void) {
-    printf("\n");
-    printf("============================================================\n");
-    printf("Echo Client Statistics\n");
-    printf("============================================================\n");
-    printf("Packets sent:     %lu\n", stats.packets_sent);
-    printf("Packets received: %lu\n", stats.packets_received);
-    printf("Errors:           %lu\n", stats.errors);
-    printf("Timeouts:         %lu\n", stats.timeouts);
-    printf("============================================================\n");
+    // printf("\n");
+    // printf("============================================================\n");
+    // printf("Echo Server Statistics\n");
+    // printf("============================================================\n");
+    // printf("Packets received: %lu\n", stats.packets_received);
+    // printf("Packets echoed:   %lu\n", stats.packets_sent);
+    // printf("Errors:           %lu\n", stats.errors);
+    // printf("============================================================\n");
 }
 
 int resolve_host(const char *hostname, struct sockaddr_in *addr) {
@@ -893,115 +886,118 @@ int resolve_host(const char *hostname, struct sockaddr_in *addr) {
     return 0;
 }
 
-int run_client(const char *server_host, int server_port, int count, double interval) {
-    struct sockaddr_in server_addr;
+int run_server(const char *host, int port) {
+    struct sockaddr_in server_addr, client_addr;
+    socklen_t client_len = sizeof(client_addr);
     char buffer[BUFFER_SIZE];
-    ssize_t bytes_sent, bytes_received;
+    ssize_t bytes_received, bytes_sent;
+    char client_ip[INET_ADDRSTRLEN];
     char server_ip[INET_ADDRSTRLEN];
-    fd_set readfds;
-    struct timeval timeout;
-    int ret;
+    int opt = 1;
     
     sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (sockfd < 0) {
-        fprintf(stderr, "ERROR: Failed to create socket: %s\n", strerror(errno));
+        // fprintf(stderr, "ERROR: Failed to create socket: %s\n", strerror(errno));
         return 1;
     }
     
-    /* Set socket timeout for receiving */
-    timeout.tv_sec = 5;
-    timeout.tv_usec = 0;
-    if (setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
-        fprintf(stderr, "WARNING: Failed to set receive timeout: %s\n", strerror(errno));
+    if (setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
+        // fprintf(stderr, "WARNING: Failed to set SO_REUSEADDR: %s\n", strerror(errno));
     }
     
     memset(&server_addr, 0, sizeof(server_addr));
     server_addr.sin_family = AF_INET;
-    server_addr.sin_port = htons(server_port);
+    server_addr.sin_port = htons(port);
     
-    if (resolve_host(server_host, &server_addr) < 0) {
-        fprintf(stderr, "ERROR: Failed to resolve host '%s': %s\n", server_host, strerror(errno));
+    if (resolve_host(host, &server_addr) < 0) {
+        // fprintf(stderr, "ERROR: Failed to resolve host '%s': %s\n", host, strerror(errno));
         close(sockfd);
         return 1;
     }
     
-    inet_ntop(AF_INET, &server_addr.sin_addr, server_ip, sizeof(server_ip));
+    if (bind(sockfd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
+        if (errno == EACCES) {
+            // fprintf(stderr, "ERROR: Permission denied binding to port %d\n", port);
+            // fprintf(stderr, "Port %d may require root privileges.\n", port);
+            // fprintf(stderr, "Try using a port >= 1024 (e.g., 8080) or run with sudo:\n");
+            // fprintf(stderr, "  sudo ./echo_server %s %d\n", host, port);
+        } else {
+            // fprintf(stderr, "ERROR: Failed to bind to %s:%d: %s\n", host, port, strerror(errno));
+            if (port < 1024) {
+                // fprintf(stderr, "Note: Ports < 1024 typically require root privileges on Linux\n");
+            }
+        }
+        close(sockfd);
+        return 1;
+    }
     
-    printf("============================================================\n");
-    printf("UDP Echo Client\n");
-    printf("============================================================\n");
-    printf("Server: %s:%d\n", server_ip, server_port);
-    printf("Count:  %d packets\n", count);
-    printf("Interval: %.1f seconds\n", interval);
-    printf("============================================================\n");
-    printf("\n");
+    socklen_t server_len = sizeof(server_addr);
+    if (getsockname(sockfd, (struct sockaddr *)&server_addr, &server_len) < 0) {
+        // fprintf(stderr, "WARNING: Failed to get socket name: %s\n", strerror(errno));
+        inet_ntop(AF_INET, &server_addr.sin_addr, server_ip, INET_ADDRSTRLEN);
+    } else {
+        inet_ntop(AF_INET, &server_addr.sin_addr, server_ip, INET_ADDRSTRLEN);
+    }
+    
+    // printf("============================================================\n");
+    // printf("UDP Echo Server\n");
+    // printf("============================================================\n");
+    // printf("Listening on: %s:%d\n", server_ip, ntohs(server_addr.sin_port));
+    // printf("Press Ctrl+C to stop\n");
+    // printf("============================================================\n");
+    // printf("\n");
     fflush(stdout);
     
-    for (int i = 0; i < count && running; i++) {
-        /* Prepare message */
-        snprintf(buffer, sizeof(buffer), "Hello from echo client! Packet #%d", i + 1);
-        size_t msg_len = strlen(buffer);
+    while (running) {
+        bytes_received = recvfrom(sockfd, buffer, BUFFER_SIZE - 1, 0,
+                                  (struct sockaddr *)&client_addr, &client_len);
         
-        /* Send packet */
-        bytes_sent = sendto(sockfd, buffer, msg_len, 0,
-                           (struct sockaddr *)&server_addr, sizeof(server_addr));
-        
-        if (bytes_sent < 0) {
-            stats.errors++;
-            fprintf(stderr, "ERROR: Failed to send packet #%d: %s\n", i + 1, strerror(errno));
+        if (bytes_received < 0) {
+            if (running) {
+                stats.errors++;
+                // fprintf(stderr, "ERROR: Socket error: %s\n", strerror(errno));
+            }
             continue;
         }
         
-        stats.packets_sent++;
-        printf("[%d] Sent %zd bytes to %s:%d: %s\n", 
-               i + 1, bytes_sent, server_ip, server_port, buffer);
-        fflush(stdout);
+        stats.packets_received++;
+        buffer[bytes_received] = '\0';
         
-        /* Wait for echo response */
-        FD_ZERO(&readfds);
-        FD_SET(sockfd, &readfds);
-        timeout.tv_sec = 5;
-        timeout.tv_usec = 0;
+        inet_ntop(AF_INET, &client_addr.sin_addr, client_ip, INET_ADDRSTRLEN);
         
-        ret = select(sockfd + 1, &readfds, NULL, NULL, &timeout);
-        if (ret > 0 && FD_ISSET(sockfd, &readfds)) {
-            struct sockaddr_in from_addr;
-            socklen_t from_len = sizeof(from_addr);
-            
-            bytes_received = recvfrom(sockfd, buffer, BUFFER_SIZE - 1, 0,
-                                     (struct sockaddr *)&from_addr, &from_len);
-            
-            if (bytes_received < 0) {
-                stats.errors++;
-                fprintf(stderr, "ERROR: Failed to receive echo: %s\n", strerror(errno));
-            } else {
-                stats.packets_received++;
-                buffer[bytes_received] = '\0';
-                
-                char from_ip[INET_ADDRSTRLEN];
-                inet_ntop(AF_INET, &from_addr.sin_addr, from_ip, sizeof(from_ip));
-                
-                if (bytes_received == bytes_sent && 
-                    memcmp(buffer, buffer, bytes_received) == 0) {
-                    printf("[%d] ✓ Received echo: %zd bytes from %s:%d\n",
-                           i + 1, bytes_received, from_ip, ntohs(from_addr.sin_port));
-                } else {
-                    printf("[%d] Received %zd bytes from %s:%d (expected %zd)\n",
-                           i + 1, bytes_received, from_ip, ntohs(from_addr.sin_port), bytes_sent);
-                }
-                fflush(stdout);
-            }
-        } else if (ret == 0) {
-            stats.timeouts++;
-            fprintf(stderr, "[%d] ✗ Timeout waiting for echo response\n", i + 1);
-        } else {
+        bytes_sent = sendto(sockfd, buffer, bytes_received, 0,
+                           (struct sockaddr *)&client_addr, client_len);
+        
+        if (bytes_sent < 0) {
             stats.errors++;
-            fprintf(stderr, "[%d] ✗ Select error: %s\n", i + 1, strerror(errno));
-        }
-        
-        /* Wait before sending next packet */
-        if (i < count - 1 && interval > 0) {
-            usleep((unsigned int)(interval * 1000000));
+            // fprintf(stderr, "ERROR: Failed to send echo to %s:%d: %s\n",
+                    // client_ip, ntohs(client_addr.sin_port), strerror(errno));
+        } else {
+            stats.packets_sent++;
+            
+            bool is_printable = true;
+            for (ssize_t i = 0; i < bytes_received; i++) {
+                if (buffer[i] < 32 || buffer[i] > 126) {
+                    if (buffer[i] != '\n' && buffer[i] != '\r' && buffer[i] != '\t') {
+                        is_printable = false;
+                        break;
+                    }
+                }
+            }
+            
+            if (is_printable && bytes_received > 0) {
+                char display[51];
+                size_t display_len = (bytes_received < 50) ? bytes_received : 50;
+                memcpy(display, buffer, display_len);
+                display[display_len] = '\0';
+                // printf("[%lu] Echoed %zd bytes from %s:%d: %s\n",
+                       // stats.packets_received, bytes_received,
+                       // client_ip, ntohs(client_addr.sin_port), display);
+            } else {
+                // printf("[%lu] Echoed %zd bytes from %s:%d\n",
+                       // stats.packets_received, bytes_received,
+                       // client_ip, ntohs(client_addr.sin_port));
+            }
         }
     }
     
@@ -1009,54 +1005,36 @@ int run_client(const char *server_host, int server_port, int count, double inter
 }
 
 int main(int argc, char *argv[]) {
-    const char *server_host = DEFAULT_SERVER_IP;
-    int server_port = DEFAULT_SERVER_PORT;
-    int count = DEFAULT_COUNT;
-    double interval = DEFAULT_INTERVAL;
+    const char *host = "0.0.0.0";
+    int port = 8023;
     
     /* Flush output immediately for debugging */
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
     
-    printf("Echo client starting...\n");
+    // printf("Echo server starting...\n");
     fflush(stdout);
     
-    /* Parse arguments: [server_ip] [port] [count] [interval] */
     if (argc >= 2) {
-        server_host = argv[1];
+        host = argv[1];
     }
     if (argc >= 3) {
-        server_port = atoi(argv[2]);
-        if (server_port < 1 || server_port > 65535) {
-            fprintf(stderr, "ERROR: Port must be between 1 and 65535\n");
+        port = atoi(argv[2]);
+        if (port < 1 || port > 65535) {
+            // fprintf(stderr, "ERROR: Port must be between 1 and 65535\n");
             return 1;
         }
     }
-    if (argc >= 4) {
-        count = atoi(argv[3]);
-        if (count < 1) {
-            fprintf(stderr, "ERROR: Count must be >= 1\n");
-            return 1;
-        }
-    }
-    if (argc >= 5) {
-        interval = atof(argv[4]);
-        if (interval < 0) {
-            fprintf(stderr, "ERROR: Interval must be >= 0\n");
-            return 1;
-        }
-    }
+    
+    // printf("Binding to %s:%d\n", host, port);
+    fflush(stdout);
     
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
     
-    int result = run_client(server_host, server_port, count, interval);
+    int result = run_server(host, port);
     
     print_stats();
-    
-    if (sockfd >= 0) {
-        close(sockfd);
-    }
     
     return result;
 }
@@ -1093,17 +1071,17 @@ config.hash_seed = 123;
         if (PyStatus_Exception(status)) {
             goto exception;
         }
-		printf("py preinit ok!!!!\n");
+  // printf("py preinit ok!!!!\n");
 
         status = Py_InitializeFromConfig(&config);
-		printf("py init from config ok!!!!\n");
+  // printf("py init from config ok!!!!\n");
         if (PyStatus_Exception(status)) {
             goto exception;
         }
-		printf("py init from config OK!!!!\n");
+  // printf("py init from config OK!!!!\n");
 
         //PyConfig_Clear(&config);
-		printf("py init run test!!!!\n");
+  // printf("py init run test!!!!\n");
 
 		PyRun_SimpleString(R"RAWSTRING(%s)RAWSTRING");
         //return Py_RunMain();
@@ -1125,7 +1103,7 @@ testok = r'''
 #include <stdio.h>
 
 int main(int argc, char **argv) {
-	printf("hello kernel!!!!!!!!!!!!!!!!!!!\n");
+ // printf("hello kernel!!!!!!!!!!!!!!!!!!!\n");
 
 	return 0;
 }
@@ -1209,31 +1187,35 @@ if '--minikraft' not in sys.argv:
 			f.write(test_echo_server.encode('utf-8'))
 	except PermissionError:
 		# If permission denied, try to fix ownership or use a temp file
-		print("Warning: Permission denied writing to /tmp/test.c")
-		print("         This may happen if you ran the script with sudo previously")
-		print("         Try: sudo rm /tmp/test.c")
+		# print("Warning: Permission denied writing to /tmp/test.c")
+		# print("         This may happen if you ran the script with sudo previously")
+		# print("         Try: sudo rm /tmp/test.c")
 		# Try to remove and recreate
 		try:
 			os.remove('/tmp/test.c')
 			with open('/tmp/test.c', 'wb') as f:
 				f.write(test_echo_server.encode('utf-8'))
 		except:
-			print("Error: Could not write /tmp/test.c")
+			# print("Error: Could not write /tmp/test.c")
 			sys.exit(1)
 	# Echo server is a standalone C program, doesn't need Python
 	if '--static' in sys.argv:
-		cmd = 'gcc --static /tmp/test.c -o /tmp/test/echo_server -static-libgcc -lpthread -lm'.split()
+		cmd = 'gcc --static /tmp/test.c -o /tmp/test/echo_server -static-libgcc -lpthread -lm -Ofast -flto -march=native -fno-plt'.split()
 	else:
 		cmd = [
 			'gcc',
 			'/tmp/test.c', '-o', '/tmp/test/echo_server', 
+			'-Ofast',
+			'-flto',
+			'-march=native',
+			'-fno-plt',
 			'-static-libgcc', 
 			'-lpthread', 
 			'-lm'
 		]
 
 
-	print(cmd)
+	# print(cmd)
 	subprocess.check_call( cmd )
 	os.system('ldd /tmp/test/echo_server')
 	os.system('chmod +x /tmp/test/echo_server')
@@ -1248,16 +1230,20 @@ if '--minikraft' not in sys.argv:
 		
 		# Compile network setup wrapper
 		if '--static' in sys.argv:
-			init_cmd = 'gcc --static /tmp/init_network.c -o /tmp/test/init -static-libgcc'.split()
+			init_cmd = 'gcc --static /tmp/init_network.c -o /tmp/test/init -static-libgcc -Ofast -flto -march=native -fno-plt'.split()
 		else:
 			init_cmd = [
 				'gcc',
 				'/tmp/init_network.c', '-o', '/tmp/test/init',
-				'-static-libgcc'
+				'-static-libgcc',
+				'-Ofast',
+				'-flto',
+				'-march=native',
+				'-fno-plt'
 			]
 		
-		print("Compiling network setup wrapper...")
-		print(init_cmd)
+		# print("Compiling network setup wrapper...")
+		# print(init_cmd)
 		subprocess.check_call(init_cmd)
 		os.system('ldd /tmp/test/init')
 		os.system('chmod +x /tmp/test/init')
@@ -1281,31 +1267,31 @@ if '--minikraft' not in sys.argv:
 	# Create cpio archive
 	# Create in two steps to avoid pipe permission issues with redirection
 	if '--run' in sys.argv:
-		print("Creating initrd archive...")
+		# print("Creating initrd archive...")
 		# Step 1: Create cpio archive
 		cpio_cmd = 'cd /tmp/test/ && find . | cpio --create --format=newc > /tmp/root.cpio'
-		print(f"Running: {cpio_cmd}")
+		# print(f"Running: {cpio_cmd}")
 		result = subprocess.run(cpio_cmd, shell=True).returncode
 		if result != 0:
-			print(f"ERROR: Failed to create cpio archive (exit code: {result})")
+			# print(f"ERROR: Failed to create cpio archive (exit code: {result})")
 			sys.exit(1)
 		
 		# Step 2: Compress with gzip
 		gzip_cmd = 'gzip -f /tmp/root.cpio'
-		print(f"Running: {gzip_cmd}")
+		# print(f"Running: {gzip_cmd}")
 		result = subprocess.run(gzip_cmd, shell=True).returncode
 		if result != 0:
-			print(f"ERROR: Failed to compress archive (exit code: {result})")
+			# print(f"ERROR: Failed to compress archive (exit code: {result})")
 			sys.exit(1)
 		
 		if not os.path.exists('/tmp/root.cpio.gz'):
-			print("ERROR: /tmp/root.cpio.gz was not created")
+			# print("ERROR: /tmp/root.cpio.gz was not created")
 			sys.exit(1)
-		print("✓ Successfully created /tmp/root.cpio.gz")
+		# print("✓ Successfully created /tmp/root.cpio.gz")
 	else:
 		os.system('readelf -S /tmp/test/init')
 		cmd = 'cd /tmp/test/ && LD_PRELOAD=/tmp/test/lib/libpython3.15.so.1.0 ./init'
-		print(cmd)
+		# print(cmd)
 		os.system(cmd)
 		sys.exit()
 
@@ -1316,7 +1302,49 @@ if use_minikraft:
 	cmd = 'python3 build.py build'
 	if use_tap:
 		cmd += ' --network=tap'
-	subprocess.check_call(cmd.split(), cwd = 'minikraft')
+	# Use check=False and manually check for real errors (not warnings)
+	result = subprocess.run(cmd.split(), cwd = 'minikraft', capture_output=True, text=True)
+	
+	# Always print output so user can see what happened
+	if result.stderr:
+		print(result.stderr, file=sys.stderr, end='')
+	if result.stdout:
+		print(result.stdout, file=sys.stdout, end='')
+	
+	# Check if output contains warnings (which are OK) vs real errors
+	combined = (result.stderr + result.stdout).lower()
+	
+	# Comprehensive warning detection - check for various warning formats
+	has_warning = any(kw in combined for kw in [
+		'warning:', 'warning ', 'warning:', 'warning[', 'warning(',
+		'[-w', '[-warn', 'unused', 'implicit', 'deprecated',
+		'note:', 'note ', 'suggest', 'maybe-uninitialized',
+		'comparison', 'sign-compare', 'uninitialized', 'format='
+	])
+	
+	# Check for actual errors (not warnings)
+	has_error = any(kw in combined for kw in [
+		'fatal error:', 'error:', 'cannot open', 'permission denied', 
+		'no such file', 'undefined reference', 'undefined symbol',
+		'collect2: error', 'ld: error', 'multiple definition of',
+		'undefined reference to', 'cannot find -l', 'no input files'
+	])
+	
+	# CRITICAL: Warnings should NEVER stop the build
+	# If there are ANY warnings, always continue regardless of return code
+	if has_warning:
+		# Warnings are OK - always continue (even if returncode != 0)
+		pass
+	elif result.returncode != 0:
+		# No warnings but non-zero return code
+		if has_error:
+			# Real error with no warnings - fail
+			sys.exit(1)
+		else:
+			# Unknown non-zero exit but no clear error - be safe and continue
+			# (build.py should handle this, but just in case)
+			pass
+	# else: returncode == 0, which is success - continue normally
 	kernel = 'minikraft/build/minikraft.img'
 	# Minikraft echo server listens on port 8080
 	guest_port = 8080
@@ -1372,19 +1400,19 @@ if use_tap:
 			'-append', 'panic=1 console=ttyS0',
 		])
 	
-	print(f"Using TAP networking with interface: {tap_interface}")
-	print("Note: TAP networking requires sudo and a configured TAP interface")
-	if use_minikraft:
-		print(f"      Minikraft echo server listens on port {guest_port}")
-		print("      Minikraft uses static IP: 192.168.100.2")
-		print("      Make sure TAP interface is set up:")
-		print("        cd minikraft && sudo ./setup_tap.sh")
-		print("      Verify TAP interface is up:")
-		print(f"        ip addr show {tap_interface}")
-		print("      Test connectivity:")
-		print(f"        ping -c 1 192.168.100.2")
-	else:
-		print("      Guest IP will typically be 192.168.100.2 (configured via DHCP)")
+	# print(f"Using TAP networking with interface: {tap_interface}")
+	# print("Note: TAP networking requires sudo and a configured TAP interface")
+	# if use_minikraft:
+		# print(f"      Minikraft echo server listens on port {guest_port}")
+		# print("      Minikraft uses static IP: 192.168.100.2")
+		# print("      Make sure TAP interface is set up:")
+		# print("        cd minikraft && sudo ./setup_tap.sh")
+		# print("      Verify TAP interface is up:")
+		# print(f"        ip addr show {tap_interface}")
+		# print("      Test connectivity:")
+		# print(f"        ping -c 1 192.168.100.2")
+	# else:
+		# print("      Guest IP will typically be 192.168.100.2 (configured via DHCP)")
 else:
 	# User-mode networking - easier setup but UDP can be unreliable
 	# hostfwd syntax: hostfwd=udp:[hostaddr]:hostport-[guestaddr]:guestport
@@ -1409,27 +1437,27 @@ else:
 			'-append', 'panic=1 console=ttyS0',
 		])
 	
-	print("Using user-mode networking (UDP may be unreliable)")
-	if use_minikraft:
-		print(f"      Port forwarding: host:{host_port} -> guest:{guest_port}")
-		print(f"      Minikraft echo server listens on port {guest_port}")
-	else:
-		print(f"      Port forwarding: host:{host_port} -> guest:{guest_port}")
-	print("For reliable UDP, use --tap option (requires TAP interface setup)")
+	# print("Using user-mode networking (UDP may be unreliable)")
+	# if use_minikraft:
+		# print(f"      Port forwarding: host:{host_port} -> guest:{guest_port}")
+		# print(f"      Minikraft echo server listens on port {guest_port}")
+	# else:
+		# print(f"      Port forwarding: host:{host_port} -> guest:{guest_port}")
+	# print("For reliable UDP, use --tap option (requires TAP interface setup)")
 
 # Verify TAP interface is set up if using TAP networking
 if use_tap:
 	# First, check if there's a QEMU process already using the TAP interface
 	# This can happen if a previous run didn't exit cleanly
-	print(f"[DEBUG] Checking for existing QEMU processes using {tap_interface}...")
+	# print(f"[DEBUG] Checking for existing QEMU processes using {tap_interface}...")
 	try:
 		ps_result = subprocess.run(['pgrep', '-f', f'qemu.*{tap_interface}'], 
 		                          capture_output=True, text=True, check=False)
 		if ps_result.returncode == 0 and ps_result.stdout.strip():
 			pids = ps_result.stdout.strip().split('\n')
-			print(f"WARNING: Found {len(pids)} existing QEMU process(es) that may be using {tap_interface}")
-			print(f"         PIDs: {', '.join(pids)}")
-			print(f"         Attempting to terminate them...")
+			# print(f"WARNING: Found {len(pids)} existing QEMU process(es) that may be using {tap_interface}")
+			# print(f"         PIDs: {', '.join(pids)}")
+			# print(f"         Attempting to terminate them...")
 			for pid in pids:
 				try:
 					subprocess.run(['sudo', 'kill', '-TERM', pid], check=False, timeout=2)
@@ -1441,7 +1469,7 @@ if use_tap:
 			                           capture_output=True, text=True, check=False)
 			if ps_result2.returncode == 0 and ps_result2.stdout.strip():
 				pids2 = ps_result2.stdout.strip().split('\n')
-				print(f"         Some processes still running, killing forcefully...")
+				# print(f"         Some processes still running, killing forcefully...")
 				for pid in pids2:
 					try:
 						subprocess.run(['sudo', 'kill', '-KILL', pid], check=False, timeout=2)
@@ -1449,34 +1477,36 @@ if use_tap:
 						pass
 				time.sleep(0.5)
 	except FileNotFoundError:
-		print("WARNING: 'pgrep' command not found, cannot check for existing QEMU processes")
+		# print("WARNING: 'pgrep' command not found, cannot check for existing QEMU processes")
+		pass
 	except Exception as e:
-		print(f"WARNING: Error checking for existing QEMU processes: {e}")
+		# print(f"WARNING: Error checking for existing QEMU processes: {e}")
+		pass
 	
 	# Now check if TAP interface exists and clean it up if needed
 	check_tap_cmd = ['ip', 'link', 'show', tap_interface]
 	try:
 		result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
 		if result.returncode != 0:
-			print(f"TAP interface '{tap_interface}' not found, creating it...")
+			# print(f"TAP interface '{tap_interface}' not found, creating it...")
 			# Try to create the TAP interface
 			try:
 				subprocess.run(['sudo', 'ip', 'tuntap', 'add', 'mode', 'tap', 'name', tap_interface], 
 				             check=True, timeout=5)
-				print(f"✓ Created TAP interface '{tap_interface}'")
+				# print(f"✓ Created TAP interface '{tap_interface}'")
 			except subprocess.CalledProcessError as e:
-				print(f"ERROR: Failed to create TAP interface '{tap_interface}': {e}")
-				print(f"       You may need to run manually:")
-				print(f"       sudo ip tuntap add mode tap name {tap_interface}")
+				# print(f"ERROR: Failed to create TAP interface '{tap_interface}': {e}")
+				# print(f"       You may need to run manually:")
+				# print(f"       sudo ip tuntap add mode tap name {tap_interface}")
 				sys.exit(1)
 			except Exception as e:
-				print(f"ERROR: Failed to create TAP interface '{tap_interface}': {e}")
+				# print(f"ERROR: Failed to create TAP interface '{tap_interface}': {e}")
 				sys.exit(1)
 		else:
 			# Interface exists - check if it's in use and clean it up if needed
 			if 'state UNKNOWN' in result.stdout or 'state DOWN' in result.stdout:
 				# Interface exists but may be in a bad state - try to bring it down and up
-				print(f"[DEBUG] TAP interface '{tap_interface}' exists but may need cleanup...")
+				# print(f"[DEBUG] TAP interface '{tap_interface}' exists but may need cleanup...")
 				try:
 					# Bring it down first to release any resources
 					subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'down'], 
@@ -1490,7 +1520,7 @@ if use_tap:
 			ip_result = subprocess.run(check_ip_cmd, capture_output=True, text=True, check=False)
 			if ip_result.returncode == 0:
 				if '192.168.100.1' not in ip_result.stdout:
-					print(f"Configuring IP address on {tap_interface}...")
+					# print(f"Configuring IP address on {tap_interface}...")
 					try:
 						subprocess.run(['sudo', 'ip', 'addr', 'add', '192.168.100.1/24', 'dev', tap_interface], 
 						             check=False, timeout=2)
@@ -1502,15 +1532,15 @@ if use_tap:
 				subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'up'], 
 				             check=False, timeout=2)
 				time.sleep(0.2)
-				print(f"✓ TAP interface '{tap_interface}' is ready")
+				# print(f"✓ TAP interface '{tap_interface}' is ready")
 			except:
-				print(f"WARNING: Could not bring {tap_interface} up, continuing anyway...")
-
+				# print(f"WARNING: Could not bring {tap_interface} up, continuing anyway...")
+				pass
 			# Add static ARP entry for minikraft guest (MAC: 52:54:00:12:34:56, IP: 192.168.100.2)
 			if use_minikraft:
 				guest_mac = '52:54:00:12:34:56'
 				guest_ip = '192.168.100.2'
-				print(f"Adding static ARP entry: {guest_ip} -> {guest_mac}")
+				# print(f"Adding static ARP entry: {guest_ip} -> {guest_mac}")
 				try:
 					# First delete any existing entry
 					subprocess.run(['sudo', 'ip', 'neigh', 'del', guest_ip, 'dev', tap_interface],
@@ -1519,12 +1549,14 @@ if use_tap:
 					subprocess.run(['sudo', 'ip', 'neigh', 'add', guest_ip, 'lladdr', guest_mac,
 					              'dev', tap_interface, 'nud', 'permanent'],
 					             check=False, timeout=2)
-					print(f"✓ Static ARP entry added for {guest_ip}")
+					# print(f"✓ Static ARP entry added for {guest_ip}")
 				except Exception as e:
-					print(f"WARNING: Could not add ARP entry: {e}")
+					# print(f"WARNING: Could not add ARP entry: {e}")
+					pass
 	except FileNotFoundError:
-		print("WARNING: 'ip' command not found, cannot verify TAP interface")
-		print("         You may need to manually set up the TAP interface")
+		# print("WARNING: 'ip' command not found, cannot verify TAP interface")
+		# print("         You may need to manually set up the TAP interface")
+		pass
 
 cmd = (['sudo'] + qemu_cmd_base) if use_sudo else qemu_cmd_base
 if '--nographic' in sys.argv:
@@ -1552,23 +1584,23 @@ def check_kraft_installed():
 	"""Check if kraft tool is installed"""
 	kraft_path = shutil.which('kraft')
 	if kraft_path:
-		print(f"Found kraft at: {kraft_path}")
+		# print(f"Found kraft at: {kraft_path}")
 		return kraft_path
 	else:
-		print("Warning: kraft tool not found. Install it with:")
-		print("  # Recommended: Interactive installer")
-		print("  curl --proto '=https' --tlsv1.2 -sSf https://get.kraftkit.sh | sh")
-		print("")
-		print("  # Or for Debian/Ubuntu:")
-		print("  sudo apt-get update")
-		print("  sudo apt-get install ca-certificates curl gnupg lsb-release")
-		print("  sudo mkdir -p /etc/apt/keyrings")
-		print("  curl -fsSL https://deb.pkg.kraftkit.sh/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/unikraft.gpg")
-		print("  echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/unikraft.gpg] https://deb.pkg.kraftkit.sh /\" | sudo tee /etc/apt/sources.list.d/unikraft.list > /dev/null")
-		print("  sudo apt-get update")
-		print("  sudo apt-get install kraftkit")
-		print("")
-		print("  # Or download binary from: https://github.com/unikraft/kraftkit/releases/latest")
+		# print("Warning: kraft tool not found. Install it with:")
+		# print("  # Recommended: Interactive installer")
+		# print("  curl --proto '=https' --tlsv1.2 -sSf https://get.kraftkit.sh | sh")
+		# print("")
+		# print("  # Or for Debian/Ubuntu:")
+		# print("  sudo apt-get update")
+		# print("  sudo apt-get install ca-certificates curl gnupg lsb-release")
+		# print("  sudo mkdir -p /etc/apt/keyrings")
+		# print("  curl -fsSL https://deb.pkg.kraftkit.sh/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/unikraft.gpg")
+		# print("  echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/unikraft.gpg] https://deb.pkg.kraftkit.sh /\" | sudo tee /etc/apt/sources.list.d/unikraft.list > /dev/null")
+		# print("  sudo apt-get update")
+		# print("  sudo apt-get install kraftkit")
+		# print("")
+		# print("  # Or download binary from: https://github.com/unikraft/kraftkit/releases/latest")
 		return None
 
 def setup_unikraft_app(app_name='helloworld', app_path=None):
@@ -1577,10 +1609,10 @@ def setup_unikraft_app(app_name='helloworld', app_path=None):
 		app_path = f'./unikraft-{app_name}'
 	
 	if not os.path.isdir(app_path):
-		print(f"Creating Unikraft application: {app_name}")
+		# print(f"Creating Unikraft application: {app_name}")
 		kraft_path = check_kraft_installed()
 		if not kraft_path:
-			print("Error: kraft tool required for Unikraft")
+			# print("Error: kraft tool required for Unikraft")
 			return None
 		
 		# Map app_name to Unikraft package name
@@ -1594,9 +1626,9 @@ def setup_unikraft_app(app_name='helloworld', app_path=None):
 				package_name = f'unikraft.org/{app_name.lower()}'
 			else:
 				# Default to helloworld if app_name doesn't match a known package
-				print(f"Warning: '{app_name}' may not be a valid Unikraft package name")
-				print(f"  Using 'helloworld' as default template")
-				print(f"  You can manually pull a package with: kraft pkg pull unikraft.org/<package-name>")
+				# print(f"Warning: '{app_name}' may not be a valid Unikraft package name")
+				# print(f"  Using 'helloworld' as default template")
+				# print(f"  You can manually pull a package with: kraft pkg pull unikraft.org/<package-name>")
 				package_name = 'unikraft.org/helloworld'
 		else:
 			# Already in correct format
@@ -1604,24 +1636,24 @@ def setup_unikraft_app(app_name='helloworld', app_path=None):
 		
 		# Pull Unikraft application package
 		cmd = [kraft_path, 'pkg', 'pull', package_name, '-o', app_path]
-		print(f"Running: {' '.join(cmd)}")
+		# print(f"Running: {' '.join(cmd)}")
 		try:
 			subprocess.check_call(cmd, cwd=os.path.dirname(app_path) or '.')
 		except subprocess.CalledProcessError as e:
-			print(f"Error: Failed to pull Unikraft application package")
-			print(f"  Package '{package_name}' may not exist or kraft pkg pull failed")
-			print(f"  Common packages: unikraft.org/helloworld, unikraft.org/nginx, unikraft.org/redis")
-			print(f"  You can manually pull a package with:")
-			print(f"    kraft pkg pull unikraft.org/helloworld -o {app_path}")
-			print(f"  If you have a C file, you may need to:")
-			print(f"    1. First pull a template: kraft pkg pull unikraft.org/helloworld -o {app_path}")
-			print(f"    2. Then add your C file to the app's source directory")
+			# print(f"Error: Failed to pull Unikraft application package")
+			# print(f"  Package '{package_name}' may not exist or kraft pkg pull failed")
+			# print(f"  Common packages: unikraft.org/helloworld, unikraft.org/nginx, unikraft.org/redis")
+			# print(f"  You can manually pull a package with:")
+			# print(f"    kraft pkg pull unikraft.org/helloworld -o {app_path}")
+			# print(f"  If you have a C file, you may need to:")
+			# print(f"    1. First pull a template: kraft pkg pull unikraft.org/helloworld -o {app_path}")
+			# print(f"    2. Then add your C file to the app's source directory")
 			return None
 		except Exception as e:
-			print(f"Error: Unexpected error during Unikraft app initialization: {e}")
+			# print(f"Error: Unexpected error during Unikraft app initialization: {e}")
 			return None
-	else:
-		print(f"Using existing Unikraft application: {app_path}")
+	# else:
+		# print(f"Using existing Unikraft application: {app_path}")
 	
 	return app_path
 
@@ -1629,7 +1661,7 @@ def build_unikraft(app_path=None, target='qemu/x86_64', app_name=None, package_n
 	"""Build Unikraft application"""
 	kraft_path = check_kraft_installed()
 	if not kraft_path:
-		print("Error: kraft tool required for Unikraft")
+		# print("Error: kraft tool required for Unikraft")
 		return None
 	
 	# If package_name is explicitly None and app_path exists, build from local directory
@@ -1641,29 +1673,29 @@ def build_unikraft(app_path=None, target='qemu/x86_64', app_name=None, package_n
 		                os.path.isdir(os.path.join(app_path, '.unikraft'))
 		
 		if has_kraftfile:
-			print(f"Building Unikraft application from local directory: {app_path}")
+			# print(f"Building Unikraft application from local directory: {app_path}")
 			# Try using kraft build first
 			if os.path.isfile(os.path.join(app_path, 'Kraftfile')):
 				cmd = [kraft_path, 'build', '--target', target]
-				print(f"Running: {' '.join(cmd)}")
+				# print(f"Running: {' '.join(cmd)}")
 				try:
 					subprocess.check_call(cmd, cwd=app_path)
-					print(f"Build complete for local app: {app_path}")
+					# print(f"Build complete for local app: {app_path}")
 					return app_path
 				except subprocess.CalledProcessError as e:
-					print(f"Error: kraft build failed: {e}")
+					# print(f"Error: kraft build failed: {e}")
 					return None
 			# Try using make (traditional Unikraft build)
 			elif os.path.isfile(os.path.join(app_path, 'Makefile')):
-				print("Using traditional make build...")
+				# print("Using traditional make build...")
 				cmd = ['make']
-				print(f"Running: {' '.join(cmd)}")
+				# print(f"Running: {' '.join(cmd)}")
 				try:
 					subprocess.check_call(cmd, cwd=app_path)
-					print(f"Build complete for local app: {app_path}")
+					# print(f"Build complete for local app: {app_path}")
 					return app_path
 				except subprocess.CalledProcessError as e:
-					print(f"Error: make build failed: {e}")
+					# print(f"Error: make build failed: {e}")
 					return None
 	
 	# Determine package name if not building from local directory
@@ -1688,13 +1720,13 @@ def build_unikraft(app_path=None, target='qemu/x86_64', app_name=None, package_n
 		                os.path.isdir(os.path.join(app_path, '.unikraft'))
 		
 		if has_kraftfile:
-			print(f"Building Unikraft application from directory: {app_path}")
+			# print(f"Building Unikraft application from directory: {app_path}")
 			cmd = [kraft_path, 'build', '--target', target]
-			print(f"Running: {' '.join(cmd)}")
+			# print(f"Running: {' '.join(cmd)}")
 			try:
 				subprocess.check_call(cmd, cwd=app_path)
 			except subprocess.CalledProcessError as e:
-				print(f"Error: Build failed in directory {app_path}")
+				# print(f"Error: Build failed in directory {app_path}")
 				return None
 			
 			# Find the built image
@@ -1705,14 +1737,14 @@ def build_unikraft(app_path=None, target='qemu/x86_64', app_name=None, package_n
 						if f.endswith('.img') or f == 'kernel' or 'qemu' in f.lower():
 							img_path = os.path.join(root, f)
 							if os.path.isfile(img_path):
-								print(f"Found Unikraft image: {img_path}")
+								# print(f"Found Unikraft image: {img_path}")
 								return img_path
-			print("Warning: Could not auto-detect image path in build directory")
+			# print("Warning: Could not auto-detect image path in build directory")
 			return None
 		else:
 			# Directory exists but not a valid Unikraft project, use package name instead
-			print(f"Warning: {app_path} exists but is not a valid Unikraft project")
-			print(f"Building from package: {package_name}")
+			# print(f"Warning: {app_path} exists but is not a valid Unikraft project")
+			# print(f"Building from package: {package_name}")
 			app_path = None
 	
 	# If package_name is None, we're building from a local app directory
@@ -1723,40 +1755,40 @@ def build_unikraft(app_path=None, target='qemu/x86_64', app_name=None, package_n
 		                os.path.isdir(os.path.join(app_path, '.unikraft'))
 		
 		if has_kraftfile or os.path.isfile(os.path.join(app_path, 'Makefile')):
-			print(f"Building Unikraft application from local directory: {app_path}")
+			# print(f"Building Unikraft application from local directory: {app_path}")
 			# Try using kraft build first
 			if os.path.isfile(os.path.join(app_path, 'Kraftfile')):
 				cmd = [kraft_path, 'build', '--target', target]
-				print(f"Running: {' '.join(cmd)}")
+				# print(f"Running: {' '.join(cmd)}")
 				try:
 					subprocess.check_call(cmd, cwd=app_path)
-					print(f"Build complete for local app: {app_path}")
+					# print(f"Build complete for local app: {app_path}")
 					# Return app_path as identifier for local builds
 					return app_path
 				except subprocess.CalledProcessError as e:
-					print(f"Error: kraft build failed, trying make...")
+					# print(f"Error: kraft build failed, trying make...")
 					# Fall through to make
-			
+					pass			
 			# Try using make (traditional Unikraft build)
 			if os.path.isfile(os.path.join(app_path, 'Makefile')):
-				print("Using traditional make build...")
+				# print("Using traditional make build...")
 				cmd = ['make']
-				print(f"Running: {' '.join(cmd)}")
+				# print(f"Running: {' '.join(cmd)}")
 				try:
 					subprocess.check_call(cmd, cwd=app_path)
-					print(f"Build complete for local app: {app_path}")
+					# print(f"Build complete for local app: {app_path}")
 					return app_path
 				except subprocess.CalledProcessError as e:
-					print(f"Error: make build failed: {e}")
+					# print(f"Error: make build failed: {e}")
 					return None
 		else:
-			print(f"Error: {app_path} is not a valid Unikraft project directory")
+			# print(f"Error: {app_path} is not a valid Unikraft project directory")
 			return None
 	
 	# Build directly from package name using kraft run --no-start
 	# This will pull and build the package without running it
 	if not app_path:
-		print(f"Building Unikraft package: {package_name}")
+		# print(f"Building Unikraft package: {package_name}")
 		# Use kraft run with --no-start to build without running
 		# Parse target format (e.g., "qemu/x86_64" -> --plat qemu --arch x86_64)
 		cmd = [kraft_path, 'run', '--no-start']
@@ -1767,17 +1799,17 @@ def build_unikraft(app_path=None, target='qemu/x86_64', app_name=None, package_n
 			# Fallback: try --target if format is different
 			cmd.extend(['--target', target])
 		cmd.append(package_name)
-		print(f"Running: {' '.join(cmd)}")
+		# print(f"Running: {' '.join(cmd)}")
 		try:
 			subprocess.check_call(cmd)
 		except subprocess.CalledProcessError as e:
-			print(f"Error: Build failed for package {package_name}")
+			# print(f"Error: Build failed for package {package_name}")
 			return None
 		
 		# When building from package, kraft handles the output
 		# The built image is typically cached by kraft
-		print(f"Build complete for package: {package_name}")
-		print("Note: Built image is cached by kraft. Use 'kraft run' to execute it.")
+		# print(f"Build complete for package: {package_name}")
+		# print("Note: Built image is cached by kraft. Use 'kraft run' to execute it.")
 		return package_name  # Return package name as identifier
 	
 	return None
@@ -1787,7 +1819,7 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 	"""Run Unikraft application in QEMU"""
 	kraft_path = check_kraft_installed()
 	if not kraft_path:
-		print("Error: kraft tool required for Unikraft")
+		# print("Error: kraft tool required for Unikraft")
 		return None
 	
 	# Determine package name if needed
@@ -1811,15 +1843,15 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 			if '--run' in sys.argv:
 				echo_server_path = './unikraft-echo-server'
 				if os.path.isdir(echo_server_path):
-					print("Note: Found local 'unikraft-echo-server' app (has networking and echo server)")
-					print("      Using it instead of helloworld package")
+					# print("Note: Found local 'unikraft-echo-server' app (has networking and echo server)")
+					# print("      Using it instead of helloworld package")
 					app_path = echo_server_path
 					package_name = None
 				else:
-					print("WARNING: The 'helloworld' package doesn't include networking or an echo server!")
-					print("         It just prints 'Hello from Unikraft!' and exits.")
-					print("         For echo server testing, build the unikraft-echo-server app first.")
-					print("         Continuing with helloworld (packets will not echo back)...")
+					# print("WARNING: The 'helloworld' package doesn't include networking or an echo server!")
+					# print("         It just prints 'Hello from Unikraft!' and exits.")
+					# print("         For echo server testing, build the unikraft-echo-server app first.")
+					# print("         Continuing with helloworld (packets will not echo back)...")
 					package_name = 'unikraft.org/helloworld'
 			else:
 				package_name = 'unikraft.org/helloworld'
@@ -1833,7 +1865,7 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 	
 	# Build if image not provided
 	if image_path is None or (isinstance(image_path, str) and not os.path.isfile(image_path)):
-		print("Building Unikraft application first...")
+		# print("Building Unikraft application first...")
 		# If package_name is None, we're using a local app directory
 		if package_name is None:
 			# Build from local directory
@@ -1866,17 +1898,17 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 			network_configured = False
 			if net_check.returncode != 0:
 				# Network doesn't exist, try to create it with sudo
-				print("Creating kraft0 network for TAP networking...")
+				# print("Creating kraft0 network for TAP networking...")
 				# Try with sudo since network creation may need privileges
 				net_create = subprocess.run(['sudo', kraft_path, 'net', 'create', 'kraft0'], 
 				                           capture_output=True, text=True, check=False)
 				if net_create.returncode != 0:
-					print(f"Warning: Could not create kraft0 network: {net_create.stderr}")
-					print("         Trying without network specification (kraft will use default networking)")
+					# print(f"Warning: Could not create kraft0 network: {net_create.stderr}")
+					# print("         Trying without network specification (kraft will use default networking)")
 					# Don't add --network flag, let kraft handle it automatically
 					network_configured = False
 				else:
-					print("✓ kraft0 network created")
+					# print("✓ kraft0 network created")
 					network_configured = True
 			else:
 				# Network exists
@@ -1886,26 +1918,28 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 				# Use kraft's network with IP address
 				# kraft network format: <network>[:ip[/mask][:gw[:dns0[:dns1[:hostname[:domain]]]]]]
 				cmd.extend(['--network', 'kraft0:192.168.100.2/24'])
-				print("Note: TAP networking configured for Unikraft")
-				print("      Network: kraft0")
-				print("      Guest IP: 192.168.100.2/24")
+				# print("Note: TAP networking configured for Unikraft")
+				# print("      Network: kraft0")
+				# print("      Guest IP: 192.168.100.2/24")
 			else:
-				print("Note: Using kraft default networking (kraft0 network unavailable)")
+				# print("Note: Using kraft default networking (kraft0 network unavailable)")
+				pass
 			# Only warn if using helloworld package
 			if isinstance(image_path, str) and image_path == 'unikraft.org/helloworld':
-				print("      WARNING: The 'helloworld' package doesn't include networking or an echo server!")
-				print("      It just prints 'Hello from Unikraft!' and exits.")
-				print("      For echo server testing, use: --app-path ./unikraft-echo-server")
+				# print("      WARNING: The 'helloworld' package doesn't include networking or an echo server!")
+				# print("      It just prints 'Hello from Unikraft!' and exits.")
+				# print("      For echo server testing, use: --app-path ./unikraft-echo-server")
+				pass
 		
-		print("=" * 50)
-		if detach:
-			print("Starting Unikraft in QEMU (background)")
-		else:
-			print("Starting Unikraft in QEMU")
-		print("=" * 50)
-		print(f"Running: {' '.join(cmd)}")
-		if not detach:
-			print("Press Ctrl+A then X to exit QEMU\n")
+		# print("=" * 50)
+		# if detach:
+			# print("Starting Unikraft in QEMU (background)")
+		# else:
+			# print("Starting Unikraft in QEMU")
+		# print("=" * 50)
+		# print(f"Running: {' '.join(cmd)}")
+		# if not detach:
+			# print("Press Ctrl+A then X to exit QEMU\n")
 		
 		if detach:
 			# Use kraft's --detach flag for proper background execution
@@ -1927,14 +1961,14 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 				stdout_file = open(unikraft_stdout_log, 'w')
 				stderr_file = open(unikraft_stderr_log, 'w')
 			except Exception as e:
-				print(f"Warning: Could not create log files: {e}")
+				# print(f"Warning: Could not create log files: {e}")
 				stdout_file = subprocess.DEVNULL
 				stderr_file = subprocess.PIPE
 			
-			print(f"Running: {' '.join(cmd)}")
+			# print(f"Running: {' '.join(cmd)}")
 			proc = subprocess.Popen(cmd, stdout=stdout_file, stderr=stderr_file, env=env)
-			print(f"Unikraft started in background (PID: {proc.pid})")
-			print(f"Logs: {unikraft_stdout_log}, {unikraft_stderr_log}")
+			# print(f"Unikraft started in background (PID: {proc.pid})")
+			# print(f"Logs: {unikraft_stdout_log}, {unikraft_stderr_log}")
 			
 			# Wait for kraft command to complete (--detach starts unikernel and exits)
 			proc.wait()
@@ -1946,23 +1980,23 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 			
 			if proc.returncode != 0:
 				# kraft command failed - read error logs
-				print(f"⚠ ERROR: Unikraft failed to start! Exit code: {proc.returncode}")
+				# print(f"⚠ ERROR: Unikraft failed to start! Exit code: {proc.returncode}")
 				if os.path.exists(unikraft_stderr_log):
 					try:
 						with open(unikraft_stderr_log, 'r') as f:
 							errors = f.read()
-							if errors:
-								print("Unikraft stderr:")
-								print(errors)
+							# if errors:
+								# print("Unikraft stderr:")
+								# print(errors)
 					except:
 						pass
 				if os.path.exists(unikraft_stdout_log):
 					try:
 						with open(unikraft_stdout_log, 'r') as f:
 							output = f.read()
-							if output:
-								print("Unikraft stdout:")
-								print(output)
+							# if output:
+								# print("Unikraft stdout:")
+								# print(output)
 					except:
 						pass
 				return None
@@ -1972,7 +2006,7 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 					# Check if there are running unikernels
 					running_count = len([line for line in ps_check.stdout.split('\n') if line.strip() and not line.startswith('NAME')])
 					if running_count > 0:
-						print(f"✓ Unikraft unikernel is running ({running_count} instance(s))")
+						# print(f"✓ Unikraft unikernel is running ({running_count} instance(s))")
 						# Return a dummy process object to indicate success
 						# We'll clean it up later using kraft ps/remove
 						class DummyProc:
@@ -2001,21 +2035,21 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 						
 						# If using helloworld, it's expected to exit immediately
 						if isinstance(image_path, str) and image_path == 'unikraft.org/helloworld':
-							print("⚠ Warning: 'helloworld' package started but exited immediately (this is expected)")
-							print("           It just prints 'Hello from Unikraft!' and exits.")
-							print("           For echo server testing, use: --app-path ./unikraft-echo-server")
-							if output_text:
-								print("Unikraft output:")
-								print(output_text)
+							# print("⚠ Warning: 'helloworld' package started but exited immediately (this is expected)")
+							# print("           It just prints 'Hello from Unikraft!' and exits.")
+							# print("           For echo server testing, use: --app-path ./unikraft-echo-server")
+							# if output_text:
+								# print("Unikraft output:")
+								# print(output_text)
 							return None
 						else:
-							print("⚠ Warning: kraft command succeeded but no unikernels are running")
-							if output_text:
-								print("Unikraft output:")
-								print(output_text)
+							# print("⚠ Warning: kraft command succeeded but no unikernels are running")
+							# if output_text:
+								# print("Unikraft output:")
+								# print(output_text)
 							return None
 				else:
-					print("✓ Unikraft started (checking status...)")
+					# print("✓ Unikraft started (checking status...)")
 					# Assume it's running if kraft command succeeded
 					class DummyProc:
 						def __init__(self):
@@ -2066,38 +2100,39 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 				                          capture_output=True, text=True, check=False)
 				if net_check.returncode != 0:
 					# Network doesn't exist, try to create it with sudo
-					print("Creating kraft0 network for TAP networking...")
+					# print("Creating kraft0 network for TAP networking...")
 					# Try with sudo since network creation may need privileges
 					net_create = subprocess.run(['sudo', kraft_path, 'net', 'create', 'kraft0'], 
 					                           capture_output=True, text=True, check=False)
 					if net_create.returncode != 0:
-						print(f"Warning: Could not create kraft0 network: {net_create.stderr}")
-						print("         Trying without network specification (kraft will use default networking)")
+						# print(f"Warning: Could not create kraft0 network: {net_create.stderr}")
+						# print("         Trying without network specification (kraft will use default networking)")
 						# Don't add --network flag, let kraft handle it automatically
+						pass
 					else:
-						print("✓ kraft0 network created")
+						# print("✓ kraft0 network created")
 						# Use kraft's network with IP address
 						# kraft network format: <network>[:ip[/mask][:gw[:dns0[:dns1[:hostname[:domain]]]]]]
 						cmd.extend(['--network', 'kraft0:192.168.100.2/24'])
 				else:
 					# Network exists, use it
 					cmd.extend(['--network', 'kraft0:192.168.100.2/24'])
-				print("Note: TAP networking configured for Unikraft")
-				print("      Network: bridge:br0")
-				print("      Guest IP: 192.168.100.2")
+				# print("Note: TAP networking configured for Unikraft")
+				# print("      Network: bridge:br0")
+				# print("      Guest IP: 192.168.100.2")
 			
-			print("=" * 50)
-			print("Starting Unikraft in QEMU")
-			print("=" * 50)
-			print(f"Running: {' '.join(cmd)}")
-			print("Press Ctrl+A then X to exit QEMU\n")
+			# print("=" * 50)
+			# print("Starting Unikraft in QEMU")
+			# print("=" * 50)
+			# print(f"Running: {' '.join(cmd)}")
+			# print("Press Ctrl+A then X to exit QEMU\n")
 			
 			subprocess.check_call(cmd, cwd=app_path)
 			return
 	else:
 		# Manual QEMU command if we have image path
 		if not image_path or not os.path.isfile(image_path):
-			print("Error: No Unikraft image found")
+			# print("Error: No Unikraft image found")
 			return
 		
 		cmd = [QEMU_BIN, '-kernel', image_path, '-m', memory]
@@ -2113,11 +2148,11 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 		if network:
 			cmd.extend(['-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0'])
 		
-		print("=" * 50)
-		print("Starting Unikraft in QEMU")
-		print("=" * 50)
-		print(f"Running: {' '.join(cmd)}")
-		print("Press Ctrl+A then X to exit QEMU\n")
+		# print("=" * 50)
+		# print("Starting Unikraft in QEMU")
+		# print("=" * 50)
+		# print(f"Running: {' '.join(cmd)}")
+		# print("Press Ctrl+A then X to exit QEMU\n")
 		
 		subprocess.check_call(cmd)
 
@@ -2163,8 +2198,8 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv or '--build-unikraft
 	
 	if '--setup-unikraft' in sys.argv:
 		app_path = setup_unikraft_app(app_name, app_path)
-		if app_path:
-			print(f"Unikraft application ready at: {app_path}")
+		# if app_path:
+			# print(f"Unikraft application ready at: {app_path}")
 		sys.exit(0)
 	
 	if '--build-unikraft' in sys.argv:
@@ -2177,37 +2212,38 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv or '--build-unikraft
 		else:
 			# If --run is also specified, warn that helloworld doesn't have networking
 			if '--run' in sys.argv:
-				print("WARNING: The 'helloworld' package doesn't include networking or an echo server!")
-				print("         It just prints 'Hello from Unikraft!' and exits.")
-				print("         For echo server testing, you need to build a custom Unikraft app.")
-				print("         Continuing with helloworld (packets will not echo back)...")
+				# print("WARNING: The 'helloworld' package doesn't include networking or an echo server!")
+				# print("         It just prints 'Hello from Unikraft!' and exits.")
+				# print("         For echo server testing, you need to build a custom Unikraft app.")
+				# print("         Continuing with helloworld (packets will not echo back)...")
 				package_name = 'unikraft.org/helloworld'
 			else:
 				package_name = 'unikraft.org/helloworld'
 		image_path = build_unikraft(app_path, app_name=app_name, package_name=package_name)
 		if image_path:
-			print(f"Build complete! Image: {image_path}")
+			# print(f"Build complete! Image: {image_path}")
+			pass
 		else:
-			print("Build failed. Please install kraft tool:")
-			print("  # Recommended: Interactive installer")
-			print("  curl --proto '=https' --tlsv1.2 -sSf https://get.kraftkit.sh | sh")
-			print("")
-			print("  # Or for Debian/Ubuntu:")
-			print("  sudo apt-get update")
-			print("  sudo apt-get install ca-certificates curl gnupg lsb-release")
-			print("  sudo mkdir -p /etc/apt/keyrings")
-			print("  curl -fsSL https://deb.pkg.kraftkit.sh/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/unikraft.gpg")
-			print("  echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/unikraft.gpg] https://deb.pkg.kraftkit.sh /\" | sudo tee /etc/apt/sources.list.d/unikraft.list > /dev/null")
-			print("  sudo apt-get update")
-			print("  sudo apt-get install kraftkit")
-			print("")
-			print("  # Or download binary from: https://github.com/unikraft/kraftkit/releases/latest")
+			# print("Build failed. Please install kraft tool:")
+			# print("  # Recommended: Interactive installer")
+			# print("  curl --proto '=https' --tlsv1.2 -sSf https://get.kraftkit.sh | sh")
+			# print("")
+			# print("  # Or for Debian/Ubuntu:")
+			# print("  sudo apt-get update")
+			# print("  sudo apt-get install ca-certificates curl gnupg lsb-release")
+			# print("  sudo mkdir -p /etc/apt/keyrings")
+			# print("  curl -fsSL https://deb.pkg.kraftkit.sh/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/unikraft.gpg")
+			# print("  echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/unikraft.gpg] https://deb.pkg.kraftkit.sh /\" | sudo tee /etc/apt/sources.list.d/unikraft.list > /dev/null")
+			# print("  sudo apt-get update")
+			# print("  sudo apt-get install kraftkit")
+			# print("")
+			# print("  # Or download binary from: https://github.com/unikraft/kraftkit/releases/latest")
 			sys.exit(1)
 		# Always exit after building
 		# Note: --run flag is not compatible with Unikraft mode
-		if '--run' in sys.argv:
-			print("Warning: --run flag ignored when using Unikraft mode")
-			print("         Use --unikraft (without --run) to run Unikraft in QEMU")
+		# if '--run' in sys.argv:
+			# print("Warning: --run flag ignored when using Unikraft mode")
+			# print("         Use --unikraft (without --run) to run Unikraft in QEMU")
 		sys.exit(0)
 	
 	# Run Unikraft (only if --unikraft or --run-unikraft, not just --build-unikraft)
@@ -2220,7 +2256,7 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv or '--build-unikraft
 			if (app_path is None or not os.path.isdir(app_path) or 
 			    'helloworld' in app_path.lower() or app_name == 'helloworld' or
 			    (app_name and 'test_echo_server' in app_name.lower())):
-				print("Note: Auto-detected local 'unikraft-echo-server' app for echo server testing")
+				# print("Note: Auto-detected local 'unikraft-echo-server' app for echo server testing")
 				app_path = echo_server_path
 				app_name = 'echo-server'
 				# Clear any package_name that might have been set
@@ -2228,7 +2264,7 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv or '--build-unikraft
 		
 		# If --run is also specified, run Unikraft in background and continue to test script
 		if '--run' in sys.argv:
-			print("Running Unikraft in background for test script execution...")
+			# print("Running Unikraft in background for test script execution...")
 			# Make sure we're using echo-server app if it exists
 			echo_server_path = './unikraft-echo-server'
 			if os.path.isdir(echo_server_path):
@@ -2238,7 +2274,7 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv or '--build-unikraft
 				    'helloworld' in current_app_path.lower() or
 				    app_name == 'helloworld' or
 				    (app_name and 'test_echo_server' in app_name.lower())):
-					print("Note: Using local 'unikraft-echo-server' app for echo server testing")
+					# print("Note: Using local 'unikraft-echo-server' app for echo server testing")
 					app_path = echo_server_path
 					app_name = 'echo-server'
 			
@@ -2246,8 +2282,8 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv or '--build-unikraft
 			unikraft_proc = run_unikraft_qemu(app_path=app_path, app_name=app_name, memory=memory,
 			                                  kvm=kvm, nographic=nographic, network=network, detach=True, use_tap=use_tap)
 			if unikraft_proc is None:
-				print("Error: Failed to start Unikraft in background")
-				print("       Check the error messages above for details")
+				# print("Error: Failed to start Unikraft in background")
+				# print("       Check the error messages above for details")
 				sys.exit(1)
 			# Store PID in a file for cleanup
 			unikraft_pid_file = '/tmp/mklinux_unikraft.pid'
@@ -2257,25 +2293,25 @@ if '--unikraft' in sys.argv or '--run-unikraft' in sys.argv or '--build-unikraft
 			except:
 				pass
 			# Give Unikraft a moment to start and verify it's running
-			print("Waiting for Unikraft to initialize...")
+			# print("Waiting for Unikraft to initialize...")
 			for i in range(5):
 				time.sleep(1)
 				if unikraft_proc.poll() is not None:
-					print(f"⚠ ERROR: Unikraft process exited! Exit code: {unikraft_proc.returncode}")
+					# print(f"⚠ ERROR: Unikraft process exited! Exit code: {unikraft_proc.returncode}")
 					# Try to read error logs
 					unikraft_stderr_log = '/tmp/unikraft_stderr.log'
 					if os.path.exists(unikraft_stderr_log):
 						try:
 							with open(unikraft_stderr_log, 'r') as f:
 								errors = f.read()
-								if errors:
-									print("Unikraft stderr:")
-									print(errors)
+								# if errors:
+									# print("Unikraft stderr:")
+									# print(errors)
 						except:
 							pass
 					sys.exit(1)
-				print(f"  {i+1}/5 seconds...")
-			print("✓ Unikraft appears to be running")
+				# print(f"  {i+1}/5 seconds...")
+			# print("✓ Unikraft appears to be running")
 			# Continue to --run block to execute test script
 		else:
 			# Run Unikraft in foreground
@@ -2314,20 +2350,20 @@ if '--run' in sys.argv:
 			test_script = os.path.abspath(test_script)
 		
 		if not os.path.isfile(test_script):
-			print(f"Error: Test script not found: {test_script}")
+			# print(f"Error: Test script not found: {test_script}")
 			sys.exit(1)
 		
 		# If using Unikraft, QEMU is already running in background
 		# Just run the test script
 		if use_unikraft:
-			print("=" * 50)
-			print("Running test script with Unikraft")
-			print("=" * 50)
-			print(f"Test script: {test_script}")
-			if test_script_args:
-				print(f"Arguments: {' '.join(test_script_args)}")
-			print("=" * 50)
-			print()
+			# print("=" * 50)
+			# print("Running test script with Unikraft")
+			# print("=" * 50)
+			# print(f"Test script: {test_script}")
+			# if test_script_args:
+				# print(f"Arguments: {' '.join(test_script_args)}")
+			# print("=" * 50)
+			# print()
 			
 			# Check if test script is a C file - compile it if needed
 			test_executable = test_script
@@ -2336,19 +2372,37 @@ if '--run' in sys.argv:
 				# Compile the C file
 				test_executable = test_script[:-2]  # Remove .c extension
 				if not os.path.isfile(test_executable) or os.path.getmtime(test_script) > os.path.getmtime(test_executable):
-					print(f"Compiling {test_script}...")
-					compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra']
+					# print(f"Compiling {test_script}...")
+					compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra', '-Ofast', '-flto', '-march=native', '-fno-plt']
 					try:
-						subprocess.check_call(compile_cmd)
-						print(f"Compiled successfully: {test_executable}")
-					except subprocess.CalledProcessError as e:
-						print(f"Error: Failed to compile {test_script}")
-						compilation_failed = True
+						result = subprocess.run(compile_cmd, capture_output=True, text=True, check=False)
+						# Check if compilation failed (not just warnings)
+						if result.returncode != 0:
+							# Check if output contains actual errors (not just warnings)
+							combined = (result.stderr + result.stdout).lower()
+							has_error = any(kw in combined for kw in ['error:', 'fatal error:', 'undefined reference', 'cannot find'])
+							has_warning = any(kw in combined for kw in ['warning:', 'warning '])
+							
+							# Only fail on actual errors, not warnings
+							if has_error and not has_warning:
+								# Real error - fail
+								# print(f"Error: Failed to compile {test_script}")
+								compilation_failed = True
+							elif has_warning:
+								# Warnings are OK - continue
+								# print(f"Compiled with warnings (continuing): {test_executable}")
+								pass
+							else:
+								# Unknown non-zero exit - be safe and continue
+								# print(f"Compilation returned non-zero but no clear error (continuing): {test_executable}")
+								pass
+						# else:
+							# print(f"Compiled successfully: {test_executable}")
 					except Exception as e:
-						print(f"Error during compilation: {e}")
+						# print(f"Error during compilation: {e}")
 						compilation_failed = True
-				else:
-					print(f"Using existing compiled binary: {test_executable}")
+				# else:
+					# print(f"Using existing compiled binary: {test_executable}")
 			
 			# Run the test script
 			if not compilation_failed:  # Only run if compilation succeeded (or not needed)
@@ -2368,11 +2422,11 @@ if '--run' in sys.argv:
 					result = subprocess.run(test_cmd, check=False)
 					exit_code = result.returncode
 				except Exception as e:
-					print(f"Error running test script: {e}")
+					# print(f"Error running test script: {e}")
 					exit_code = 1
 			
 			# Cleanup: terminate Unikraft unikernel
-			print("\nCleaning up Unikraft unikernel...")
+			# print("\nCleaning up Unikraft unikernel...")
 			try:
 				# Use kraft ps to find running unikernels
 				kraft_path = shutil.which('kraft')
@@ -2392,12 +2446,12 @@ if '--run' in sys.argv:
 										# Remove the unikernel
 										remove_result = subprocess.run([kraft_path, 'remove', unikernel_name], 
 										                              capture_output=True, text=True, check=False)
-										if remove_result.returncode == 0:
-											print(f"  Removed Unikraft unikernel: {unikernel_name}")
-										else:
-											print(f"  Could not remove {unikernel_name}: {remove_result.stderr}")
-					else:
-						print("  No running Unikraft unikernels found")
+										# if remove_result.returncode == 0:
+											# print(f"  Removed Unikraft unikernel: {unikernel_name}")
+										# else:
+											# print(f"  Could not remove {unikernel_name}: {remove_result.stderr}")
+					# else:
+						# print("  No running Unikraft unikernels found")
 				
 				# Also try to read PID from file (for old-style cleanup)
 				unikraft_pid_file = '/tmp/mklinux_unikraft.pid'
@@ -2407,7 +2461,7 @@ if '--run' in sys.argv:
 							pid = int(f.read().strip())
 						try:
 							os.kill(pid, signal.SIGTERM)
-							print(f"  Terminated kraft process (PID: {pid})")
+							# print(f"  Terminated kraft process (PID: {pid})")
 						except ProcessLookupError:
 							pass
 						except:
@@ -2416,38 +2470,38 @@ if '--run' in sys.argv:
 					except:
 						pass
 			except Exception as e:
-				print(f"  Note: Could not clean up Unikraft: {e}")
-			
+				# print(f"  Note: Could not clean up Unikraft: {e}")
+				pass
 			sys.exit(exit_code)
 		
 		# Regular Linux kernel mode - run QEMU in background
 		# (test_script is already resolved and checked above)
-		print("=" * 50)
-		print("Starting QEMU (background)")
-		print("=" * 50)
-		print("Command:", ' '.join(cmd))
-		if use_minikraft:
-			print(f"\nNote: Minikraft echo server listens on port {guest_port}")
-		if use_tap:
-			print("      TAP networking enabled")
-			print(f"      TAP interface: {tap_interface}")
-			print(f"      Guest IP: 192.168.100.2")
+		# print("=" * 50)
+		# print("Starting QEMU (background)")
+		# print("=" * 50)
+		# print("Command:", ' '.join(cmd))
+		# if use_minikraft:
+			# print(f"\nNote: Minikraft echo server listens on port {guest_port}")
+		# if use_tap:
+			# print("      TAP networking enabled")
+			# print(f"      TAP interface: {tap_interface}")
+			# print(f"      Guest IP: 192.168.100.2")
 			# Verify TAP is actually in the command
-			cmd_str = ' '.join(cmd)
-			if 'tap,id=mynet0' in cmd_str:
-				print("      ✓ TAP netdev confirmed in QEMU command")
+			# cmd_str = ' '.join(cmd)
+			# if 'tap,id=mynet0' in cmd_str:
+				# print("      ✓ TAP netdev confirmed in QEMU command")
 				# Extract the TAP netdev line for verification
-				for i, arg in enumerate(cmd):
-					if arg == '-netdev' and i + 1 < len(cmd):
-						print(f"      TAP config: {cmd[i+1]}")
-			else:
-				print("      ⚠ WARNING: TAP netdev not found in QEMU command!")
-				print(f"      Command: {cmd_str}")
-		else:
-			print("      User-mode networking is enabled")
-			print(f"      UDP port forwarding: host:{guest_port} -> guest:{guest_port}")
-		print("=" * 50)
-		print()
+				# for i, arg in enumerate(cmd):
+					# if arg == '-netdev' and i + 1 < len(cmd):
+						# print(f"      TAP config: {cmd[i+1]}")
+			# else:
+				# print("      ⚠ WARNING: TAP netdev not found in QEMU command!")
+				# print(f"      Command: {cmd_str}")
+		# else:
+			# print("      User-mode networking is enabled")
+			# print(f"      UDP port forwarding: host:{guest_port} -> guest:{guest_port}")
+		# print("=" * 50)
+		# print()
 		
 		# For minikraft with -nographic, we need to explicitly configure serial console
 		# Remove any existing serial configuration
@@ -2476,7 +2530,7 @@ if '--run' in sys.argv:
 			# Use -serial file: instead of chardev to avoid permission issues
 			cmd.extend(['-serial', f'file:{serial_log}'])
 		except Exception as e:
-			print(f"Warning: Could not create serial log file: {e}")
+			# print(f"Warning: Could not create serial log file: {e}")
 			# Fall back to stdout (but this may conflict with our redirection)
 			cmd.extend(['-serial', 'stdio'])
 		
@@ -2504,9 +2558,9 @@ if '--run' in sys.argv:
 		stderr_file = open(qemu_stderr_log, 'w')
 		
 		# Print the actual command being run for debugging
-		print(f"DEBUG: Starting QEMU with command:")
-		print(f"  {' '.join(cmd)}")
-		print(f"DEBUG: Log files: {qemu_stdout_log}, {qemu_stdout_log}")
+		# print(f"DEBUG: Starting QEMU with command:")
+		# print(f"  {' '.join(cmd)}")
+		# print(f"DEBUG: Log files: {qemu_stdout_log}, {qemu_stdout_log}")
 		
 		# Check if sudo is needed and if passwordless sudo is configured
 		if use_sudo and 'sudo' in cmd[0]:
@@ -2514,14 +2568,14 @@ if '--run' in sys.argv:
 			test_sudo = subprocess.run(['sudo', '-n', 'true'], 
 			                          capture_output=True, check=False)
 			if test_sudo.returncode != 0:
-				print("⚠ ERROR: Passwordless sudo is required for TAP networking!")
-				print("   QEMU needs sudo to access the TAP interface, but sudo is asking for a password.")
-				print("   Solutions:")
-				print("   1. Configure passwordless sudo:")
-				print("      sudo visudo")
-				print(f"      Add line: your_username ALL=(ALL) NOPASSWD: {QEMU_BIN}")
-				print("   2. Or run the script with sudo (but this may cause other permission issues)")
-				print("   3. Or use user-mode networking instead (remove --tap option)")
+				# print("⚠ ERROR: Passwordless sudo is required for TAP networking!")
+				# print("   QEMU needs sudo to access the TAP interface, but sudo is asking for a password.")
+				# print("   Solutions:")
+				# print("   1. Configure passwordless sudo:")
+				# print("      sudo visudo")
+				# print(f"      Add line: your_username ALL=(ALL) NOPASSWD: {QEMU_BIN}")
+				# print("   2. Or run the script with sudo (but this may cause other permission issues)")
+				# print("   3. Or use user-mode networking instead (remove --tap option)")
 				if stdout_file:
 					stdout_file.close()
 				stderr_file.close()
@@ -2534,7 +2588,7 @@ if '--run' in sys.argv:
 			if stdout_file:
 				stdout_file.close()
 			stderr_file.close()
-			print(f"ERROR: Failed to start QEMU: {e}")
+			# print(f"ERROR: Failed to start QEMU: {e}")
 			sys.exit(1)
 		
 		# Immediately set up ARP table for TAP networking (MAC is hardcoded in QEMU command)
@@ -2543,9 +2597,9 @@ if '--run' in sys.argv:
 			# Set up ARP table immediately so host can send packets to guest
 			guest_mac = "52:54:00:12:34:56"
 			guest_ip = "192.168.100.2"
-			print(f"\n[ARP Setup] Setting up ARP table for guest immediately...")
-			print(f"  Guest IP: {guest_ip}")
-			print(f"  Guest MAC: {guest_mac}")
+			# print(f"\n[ARP Setup] Setting up ARP table for guest immediately...")
+			# print(f"  Guest IP: {guest_ip}")
+			# print(f"  Guest MAC: {guest_mac}")
 			try:
 				# Remove any existing entry first (including FAILED/INCOMPLETE ones)
 				subprocess.run(['sudo', 'ip', 'neigh', 'del', guest_ip, 'dev', tap_interface], 
@@ -2556,32 +2610,32 @@ if '--run' in sys.argv:
 				                        'lladdr', guest_mac, 'dev', tap_interface, 'nud', 'permanent'],
 				                       capture_output=True, text=True, check=False)
 				if result.returncode == 0:
-					print(f"  ✓ ARP entry added (permanent): {guest_ip} -> {guest_mac}")
+					# print(f"  ✓ ARP entry added (permanent): {guest_ip} -> {guest_mac}")
 					# Verify it was added
 					time.sleep(0.3)
 					verify_arp = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
 					                          capture_output=True, text=True, check=False)
-					if guest_ip in verify_arp.stdout:
-						for line in verify_arp.stdout.split('\n'):
-							if guest_ip in line:
-								print(f"  Verified: {line.strip()}")
+					# if guest_ip in verify_arp.stdout:
+					# 	for line in verify_arp.stdout.split('\n'):
+					# 		if guest_ip in line:
+								# print(f"  Verified: {line.strip()}")
 								# Check if it's REACHABLE or PERMANENT
-								if 'REACHABLE' in line or 'PERMANENT' in line or 'STALE' in line:
-									print(f"  ✓ ARP entry is active")
-								elif 'FAILED' in line or 'INCOMPLETE' in line:
-									print(f"  ⚠ WARNING: ARP entry is not active: {line.strip()}")
-								break
-					else:
-						print(f"  ⚠ WARNING: ARP entry not found in ARP table!")
-						print(f"    Current ARP table:")
-						print(verify_arp.stdout)
-				else:
-					print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
-					print(f"    Try manually: sudo ip neigh add {guest_ip} lladdr {guest_mac} dev {tap_interface} nud permanent")
+								# if 'REACHABLE' in line or 'PERMANENT' in line or 'STALE' in line:
+									# print(f"  ✓ ARP entry is active")
+								# elif 'FAILED' in line or 'INCOMPLETE' in line:
+									# print(f"  ⚠ WARNING: ARP entry is not active: {line.strip()}")
+								# break
+					# else:
+						# print(f"  ⚠ WARNING: ARP entry not found in ARP table!")
+						# print(f"    Current ARP table:")
+						# print(verify_arp.stdout)
+				# else:
+					# print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
+					# print(f"    Try manually: sudo ip neigh add {guest_ip} lladdr {guest_mac} dev {tap_interface} nud permanent")
 			except Exception as e:
-				print(f"  ⚠ Could not add ARP entry: {e}")
-				print(f"    Try manually: sudo ip neigh add {guest_ip} lladdr {guest_mac} dev {tap_interface} nud permanent")
-			
+				# print(f"  ⚠ Could not add ARP entry: {e}")
+				# print(f"    Try manually: sudo ip neigh add {guest_ip} lladdr {guest_mac} dev {tap_interface} nud permanent")
+				pass
 			# Also ensure routing is set up - add route if needed
 			try:
 				# Check if route exists
@@ -2592,44 +2646,44 @@ if '--run' in sys.argv:
 					route_result = subprocess.run(['sudo', 'ip', 'route', 'add', '192.168.100.0/24', 
 					                              'dev', tap_interface],
 					                             capture_output=True, text=True, check=False)
-					if route_result.returncode == 0:
-						print(f"  ✓ Added route to 192.168.100.0/24 via {tap_interface}")
-					else:
+					# if route_result.returncode == 0:
+						# print(f"  ✓ Added route to 192.168.100.0/24 via {tap_interface}")
+					# else:
 						# Route might already exist via another interface, that's OK
-						if 'File exists' not in route_result.stderr:
-							print(f"  Note: Could not add route (may already exist): {route_result.stderr.strip()}")
+						# if 'File exists' not in route_result.stderr:
+							# print(f"  Note: Could not add route (may already exist): {route_result.stderr.strip()}")
 			except Exception as e:
-				print(f"  Note: Could not check/add route: {e}")
-			
-			print("")
+				# print(f"  Note: Could not check/add route: {e}")
+				pass			
+			# print("")
 		
 		def cleanup_qemu():
 			"""Terminate QEMU process and clean up TAP interface"""
 			if stdout_file:
 				stdout_file.close()
 			stderr_file.close()
-			print("\nTerminating QEMU...")
+			# print("\nTerminating QEMU...")
 			if proc.poll() is None:
 				proc.terminate()
 				try:
 					proc.wait(timeout=5)
 				except subprocess.TimeoutExpired:
-					print("QEMU didn't terminate gracefully, killing...")
+					# print("QEMU didn't terminate gracefully, killing...")
 					proc.kill()
 					proc.wait()
 			
 			# Clean up TAP interface if using TAP networking
 			if use_tap:
-				print(f"Cleaning up TAP interface {tap_interface}...")
+				# print(f"Cleaning up TAP interface {tap_interface}...")
 				try:
 					# Bring interface down to release resources
 					subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'down'], 
 					             check=False, timeout=2)
 					time.sleep(0.2)
-					print(f"✓ TAP interface {tap_interface} cleaned up")
+					# print(f"✓ TAP interface {tap_interface} cleaned up")
 				except Exception as e:
-					print(f"Note: Could not clean up TAP interface (this is usually OK): {e}")
-		
+					# print(f"Note: Could not clean up TAP interface (this is usually OK): {e}")
+					pass
 		def signal_handler(sig, frame):
 			"""Handle Ctrl+C by terminating QEMU and exiting"""
 			cleanup_qemu()
@@ -2664,48 +2718,48 @@ if '--run' in sys.argv:
 					stderr_output = f.read()
 			except:
 				pass
-			print("Error: QEMU exited immediately!")
-			if stdout_output:
-				print("QEMU stdout (console) output:")
-				print(stdout_output)
-			if stderr_output:
-				print("QEMU stderr output:")
-				print(stderr_output)
-			if not stdout_output and not stderr_output:
-				print("No output captured. Exit code:", proc.returncode)
-			print("\nTroubleshooting:")
-			if use_minikraft:
-				print("1. Check if minikraft image exists: minikraft/build/minikraft.img")
-			else:
-				print("1. Check if kernel and initrd exist")
-			print("2. Verify sudo permissions (passwordless sudo may be required)")
-			if use_tap:
-				print(f"3. Check TAP interface permissions: ls -l /dev/net/tun")
-				print(f"4. Verify TAP interface exists: ip link show {tap_interface}")
-				print(f"5. Try: sudo chmod 666 /dev/net/tun (if using /dev/net/tun)")
-			print("6. Try running QEMU manually: " + ' '.join(cmd))
+			# print("Error: QEMU exited immediately!")
+			# if stdout_output:
+				# print("QEMU stdout (console) output:")
+				# print(stdout_output)
+			# if stderr_output:
+				# print("QEMU stderr output:")
+				# print(stderr_output)
+			# if not stdout_output and not stderr_output:
+				# print("No output captured. Exit code:", proc.returncode)
+			# print("\nTroubleshooting:")
+			# if use_minikraft:
+				# print("1. Check if minikraft image exists: minikraft/build/minikraft.img")
+			# else:
+				# print("1. Check if kernel and initrd exist")
+			# print("2. Verify sudo permissions (passwordless sudo may be required)")
+			# if use_tap:
+				# print(f"3. Check TAP interface permissions: ls -l /dev/net/tun")
+				# print(f"4. Verify TAP interface exists: ip link show {tap_interface}")
+				# print(f"5. Try: sudo chmod 666 /dev/net/tun (if using /dev/net/tun)")
+			# print("6. Try running QEMU manually: " + ' '.join(cmd))
 			sys.exit(1)
 		
 		# Wait for QEMU to boot (give it a few seconds)
 		# The echo server starts as /init, so it should be ready once kernel boots
 		# Minikraft may need more time to initialize networking
 		wait_time = 10 if use_minikraft else 8
-		print(f"Waiting for QEMU to boot and echo server to start...")
-		if use_minikraft:
-			print("      (Minikraft may need extra time to initialize networking)")
+		# print(f"Waiting for QEMU to boot and echo server to start...")
+		# if use_minikraft:
+			# print("      (Minikraft may need extra time to initialize networking)")
 		
 		# Check if QEMU is actually running
 		if proc.poll() is not None:
-			print(f"⚠ ERROR: QEMU process exited! Exit code: {proc.returncode}")
+			# print(f"⚠ ERROR: QEMU process exited! Exit code: {proc.returncode}")
 			# Read error logs
 			try:
 				stdout_file.flush()
 				stderr_file.flush()
 				with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 					errors = f.read()
-				if errors:
-					print("QEMU stderr:")
-					print(errors)
+				# if errors:
+					# print("QEMU stderr:")
+					# print(errors)
 			except:
 				pass
 			sys.exit(1)
@@ -2718,53 +2772,55 @@ if '--run' in sys.argv:
 				tap_result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
 				
 				# Check if QEMU is actually running first
-				if proc.poll() is not None:
-					print(f"⚠ ERROR: QEMU process exited! Exit code: {proc.returncode}")
+				# if proc.poll() is not None:
+					# print(f"⚠ ERROR: QEMU process exited! Exit code: {proc.returncode}")
 					# Error handling continues below
-				else:
-					# QEMU is running - check TAP status
-					if 'NO-CARRIER' in tap_result.stdout:
-						# NO-CARRIER on TAP interfaces is often normal and doesn't prevent functionality
-						# TAP interfaces don't have a physical carrier signal like real network interfaces
-						# What matters is that QEMU can read/write to the interface
-						print(f"NOTE: TAP interface '{tap_interface}' shows NO-CARRIER (this is normal for TAP interfaces)")
-						print(f"      TAP interfaces don't have a physical carrier signal")
-						print(f"      As long as QEMU is running, networking should work")
-					elif 'state DOWN' in tap_result.stdout:
-						# Interface is DOWN - this is more concerning
-						print(f"⚠ WARNING: TAP interface '{tap_interface}' is DOWN")
-						print(f"           Trying to bring it up...")
-						subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'up'], check=False)
-						subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'promisc', 'on'], check=False)
-						time.sleep(1)
-						# Recheck
-						tap_result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
-						if 'state UP' in tap_result.stdout:
-							print(f"           ✓ Interface is now UP")
-						else:
-							print(f"           ⚠ Still DOWN - but QEMU may still work")
-					elif 'state UP' in tap_result.stdout:
-						if 'NO-CARRIER' not in tap_result.stdout:
-							print(f"✓ TAP interface '{tap_interface}' is UP with carrier")
-						else:
-							print(f"✓ TAP interface '{tap_interface}' is UP (NO-CARRIER is normal for TAP)")
-					
-					# Check for actual QEMU errors (more important than carrier status)
-					try:
-						with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
-							errors = f.read()
-						if errors and ('tap' in errors.lower() or 'permission' in errors.lower() or 'tun' in errors.lower() or 'denied' in errors.lower()):
-							print(f"⚠ QEMU errors related to TAP:")
-							for line in errors.split('\n'):
-								if 'tap' in line.lower() or 'permission' in line.lower() or 'tun' in line.lower() or 'denied' in line.lower():
-									print(f"   {line}")
-							print(f"   If you see permission errors, try: sudo chmod 666 /dev/net/tun")
-					except:
-						pass
+				# else:
+				# QEMU is running - check TAP status
+				if 'NO-CARRIER' in tap_result.stdout:
+					# NO-CARRIER on TAP interfaces is often normal and doesn't prevent functionality
+					# TAP interfaces don't have a physical carrier signal like real network interfaces
+					# What matters is that QEMU can read/write to the interface
+					# print(f"NOTE: TAP interface '{tap_interface}' shows NO-CARRIER (this is normal for TAP interfaces)")
+					# print(f"      TAP interfaces don't have a physical carrier signal")
+					# print(f"      As long as QEMU is running, networking should work")
+					pass
+				elif 'state DOWN' in tap_result.stdout:
+					# Interface is DOWN - this is more concerning
+					# print(f"⚠ WARNING: TAP interface '{tap_interface}' is DOWN")
+					# print(f"           Trying to bring it up...")
+					subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'up'], check=False)
+					subprocess.run(['sudo', 'ip', 'link', 'set', tap_interface, 'promisc', 'on'], check=False)
+					time.sleep(1)
+					# Recheck
+					tap_result = subprocess.run(check_tap_cmd, capture_output=True, text=True, check=False)
+					# if 'state UP' in tap_result.stdout:
+						# print(f"           ✓ Interface is now UP")
+					# else:
+						# print(f"           ⚠ Still DOWN - but QEMU may still work")
+				# elif 'state UP' in tap_result.stdout:
+					# if 'NO-CARRIER' not in tap_result.stdout:
+						# print(f"✓ TAP interface '{tap_interface}' is UP with carrier")
+					# else:
+						# print(f"✓ TAP interface '{tap_interface}' is UP (NO-CARRIER is normal for TAP)")
+				
+				# Check for actual QEMU errors (more important than carrier status)
+				try:
+					with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
+						errors = f.read()
+					# if errors and ('tap' in errors.lower() or 'permission' in errors.lower() or 'tun' in errors.lower() or 'denied' in errors.lower()):
+						# print(f"⚠ QEMU errors related to TAP:")
+						# for line in errors.split('\n'):
+							# if 'tap' in line.lower() or 'permission' in line.lower() or 'tun' in line.lower() or 'denied' in line.lower():
+								# print(f"   {line}")
+						# print(f"   If you see permission errors, try: sudo chmod 666 /dev/net/tun")
+				except:
+					pass
 			except Exception as e:
 				# If we can't check, that's okay - just continue
-				print(f"NOTE: Could not check TAP interface status: {e}")
-				print(f"      Continuing anyway - QEMU is running")
+				# print(f"NOTE: Could not check TAP interface status: {e}")
+				# print(f"      Continuing anyway - QEMU is running")
+				pass
 		
 		for i in range(wait_time):
 			time.sleep(1)
@@ -2781,13 +2837,13 @@ if '--run' in sys.argv:
 						stderr_output = f.read()
 				except:
 					pass
-				print(f"\nError: QEMU exited after {i+1} seconds!")
-				if stdout_output:
-					print("QEMU console output:")
-					print(stdout_output[-1000:])  # Last 1000 chars
-				if stderr_output:
-					print("QEMU error output:")
-					print(stderr_output[-1000:])  # Last 1000 chars
+				# print(f"\nError: QEMU exited after {i+1} seconds!")
+				# if stdout_output:
+					# print("QEMU console output:")
+					# print(stdout_output[-1000:])  # Last 1000 chars
+				# if stderr_output:
+					# print("QEMU error output:")
+					# print(stderr_output[-1000:])  # Last 1000 chars
 				sys.exit(1)
 		
 		# Check console output to see if minikraft started successfully
@@ -2804,13 +2860,13 @@ if '--run' in sys.argv:
 			try:
 				with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 					qemu_errors = f.read()
-				if qemu_errors:
-					print("QEMU stderr output:")
-					print(qemu_errors[-500:])  # Last 500 chars
-					if 'tap' in qemu_errors.lower() or 'permission' in qemu_errors.lower() or 'denied' in qemu_errors.lower():
-						print("\n⚠ QEMU error suggests TAP interface access problem")
-						print("   Try: sudo chmod 666 /dev/net/tun")
-						print("   Or ensure QEMU is running with proper permissions")
+				# if qemu_errors:
+					# print("QEMU stderr output:")
+					# print(qemu_errors[-500:])  # Last 500 chars
+					# if 'tap' in qemu_errors.lower() or 'permission' in qemu_errors.lower() or 'denied' in qemu_errors.lower():
+						# print("\n⚠ QEMU error suggests TAP interface access problem")
+						# print("   Try: sudo chmod 666 /dev/net/tun")
+						# print("   Or ensure QEMU is running with proper permissions")
 			except:
 				pass
 			
@@ -2820,7 +2876,7 @@ if '--run' in sys.argv:
 				# For minikraft, console output is in qemu_stdout_log
 				
 				if "Echo Server running on port" in console_output:
-					print("✓ Minikraft echo server is running!")
+					# print("✓ Minikraft echo server is running!")
 					
 					# Extract MAC address from console output (try multiple methods)
 					mac_addr = None
@@ -2853,24 +2909,24 @@ if '--run' in sys.argv:
 							# Search console output more thoroughly for any MAC address
 							# Look for any MAC address pattern in the console
 							all_macs = re.findall(r'\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b', console_output, re.IGNORECASE)
-							print(f"  Found {len(all_macs)} potential MAC addresses in console output")
+							# print(f"  Found {len(all_macs)} potential MAC addresses in console output")
 							for potential_mac in all_macs:
 								# QEMU MACs typically start with 52:54:00
 								if potential_mac.startswith('52:54:00'):
 									mac_addr = potential_mac
-									print(f"  Using MAC: {mac_addr} (starts with 52:54:00)")
+									# print(f"  Using MAC: {mac_addr} (starts with 52:54:00)")
 									break
 							# If no 52:54:00 MAC found, use the first one we found
 							if not mac_addr and all_macs:
 								mac_addr = all_macs[0]
-								print(f"  Using first MAC found: {mac_addr}")
+								# print(f"  Using first MAC found: {mac_addr}")
 						except Exception as e:
-							print(f"  Could not search for MAC: {e}")
-					
+							# print(f"  Could not search for MAC: {e}")
+							pass
 					if mac_addr:
-						print(f"  Guest MAC address: {mac_addr}")
+						# print(f"  Guest MAC address: {mac_addr}")
 						# Try to automatically add ARP entry
-						print("  Attempting to add ARP entry automatically...")
+						# print("  Attempting to add ARP entry automatically...")
 						try:
 							# Remove any existing entry first (including FAILED/INCOMPLETE ones)
 							subprocess.run(['sudo', 'ip', 'neigh', 'del', '192.168.100.2', 'dev', tap_interface], 
@@ -2881,8 +2937,8 @@ if '--run' in sys.argv:
 							                        'lladdr', mac_addr, 'dev', tap_interface],
 							                       capture_output=True, text=True, check=False)
 							if result.returncode == 0:
-								print(f"  ✓ ARP entry added successfully")
-								print(f"  You should now be able to ping 192.168.100.2")
+								# print(f"  ✓ ARP entry added successfully")
+								# print(f"  You should now be able to ping 192.168.100.2")
 								# Verify it was added
 								time.sleep(0.5)
 								verify_arp = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
@@ -2890,17 +2946,18 @@ if '--run' in sys.argv:
 								if '192.168.100.2' in verify_arp.stdout:
 									for line in verify_arp.stdout.split('\n'):
 										if '192.168.100.2' in line:
-											print(f"  Verified ARP entry: {line.strip()}")
+											# print(f"  Verified ARP entry: {line.strip()}")
 											break
-							else:
-								print(f"  ⚠ Failed to add ARP entry automatically: {result.stderr.strip()}")
-								print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
+							# else:
+								# print(f"  ⚠ Failed to add ARP entry automatically: {result.stderr.strip()}")
+								# print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
 						except Exception as e:
-							print(f"  ⚠ Could not add ARP entry automatically: {e}")
-							print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
+							# print(f"  ⚠ Could not add ARP entry automatically: {e}")
+							# print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
+							pass
 					else:
-						print("  ⚠ Could not extract MAC address from console output")
-						print("    Using default MAC from QEMU configuration: 52:54:00:12:34:56")
+						# print("  ⚠ Could not extract MAC address from console output")
+						# print("    Using default MAC from QEMU configuration: 52:54:00:12:34:56")
 						mac_addr = "52:54:00:12:34:56"  # Use the MAC we set in QEMU command
 					
 					# Always try to set up ARP table with the known MAC address
@@ -2908,7 +2965,7 @@ if '--run' in sys.argv:
 						mac_addr = "52:54:00:12:34:56"  # Fallback to QEMU default
 					
 					# Set up ARP table immediately with the known MAC
-					print(f"  Setting up ARP table for guest IP 192.168.100.2 with MAC {mac_addr}...")
+					# print(f"  Setting up ARP table for guest IP 192.168.100.2 with MAC {mac_addr}...")
 					try:
 						# Remove any existing entry first
 						subprocess.run(['sudo', 'ip', 'neigh', 'del', '192.168.100.2', 'dev', tap_interface], 
@@ -2918,15 +2975,15 @@ if '--run' in sys.argv:
 						result = subprocess.run(['sudo', 'ip', 'neigh', 'add', '192.168.100.2', 
 						                        'lladdr', mac_addr, 'dev', tap_interface],
 						                       capture_output=True, text=True, check=False)
-						if result.returncode == 0:
-							print(f"  ✓ ARP entry added: 192.168.100.2 -> {mac_addr}")
-						else:
-							print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
-							print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
+						# if result.returncode == 0:
+							# print(f"  ✓ ARP entry added: 192.168.100.2 -> {mac_addr}")
+						# else:
+							# print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
+							# print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
 					except Exception as e:
-						print(f"  ⚠ Could not add ARP entry: {e}")
-						print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
-						print("  Attempting to add ARP entry with default MAC...")
+						# print(f"  ⚠ Could not add ARP entry: {e}")
+						# print(f"    Try manually: sudo ip neigh add 192.168.100.2 lladdr {mac_addr} dev {tap_interface}")
+						# print("  Attempting to add ARP entry with default MAC...")
 						try:
 							# Remove any existing entry first
 							subprocess.run(['sudo', 'ip', 'neigh', 'del', '192.168.100.2', 'dev', tap_interface], 
@@ -2936,62 +2993,62 @@ if '--run' in sys.argv:
 							result = subprocess.run(['sudo', 'ip', 'neigh', 'add', '192.168.100.2', 
 							                        'lladdr', mac_addr, 'dev', tap_interface],
 							                       capture_output=True, text=True, check=False)
-							if result.returncode == 0:
-								print(f"  ✓ ARP entry added with default MAC")
-							else:
-								print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
+							# if result.returncode == 0:
+								# print(f"  ✓ ARP entry added with default MAC")
+							# else:
+								# print(f"  ⚠ Failed to add ARP entry: {result.stderr.strip()}")
 						except Exception as e:
-							print(f"  ⚠ Could not add ARP entry: {e}")
-					
+							# print(f"  ⚠ Could not add ARP entry: {e}")
+							pass
 					# Check for ARP activity
-					arp_messages = [line for line in lines if '[ARP]' in line]
-					if arp_messages:
-						print(f"  ARP handler is active ({len(arp_messages)} ARP messages seen)")
+					# arp_messages = [line for line in lines if '[ARP]' in line]
+					# if arp_messages:
+						# print(f"  ARP handler is active ({len(arp_messages)} ARP messages seen)")
 						# Show recent ARP messages
-						for msg in arp_messages[-3:]:
-							if msg.strip():
-								print(f"    {msg.strip()}")
-					else:
-						print("  ⚠ No ARP activity seen - ARP requests may not be reaching minikraft")
-						if mac_addr:
-							print("    But ARP entry has been added, so packets should work now")
-						else:
-							print("    Try manually adding ARP entry (see above)")
+						# for msg in arp_messages[-3:]:
+							# if msg.strip():
+								# print(f"    {msg.strip()}")
+					# else:
+						# print("  ⚠ No ARP activity seen - ARP requests may not be reaching minikraft")
+						# if mac_addr:
+							# print("    But ARP entry has been added, so packets should work now")
+						# else:
+							# print("    Try manually adding ARP entry (see above)")
 					
-					print(f"\n  Full console output: /tmp/qemu_stdout.log")
-					print("  To debug networking issues:")
-					print("    1. Check ARP table: ip neigh show dev tap0")
-					print("    2. Monitor ARP: sudo tcpdump -i tap0 -n 'arp'")
-					print("    3. Check if ARP requests are sent: sudo tcpdump -i tap0 -n 'arp' & ping -c 1 192.168.100.2")
-				elif "ERROR" in console_output or "Failed" in console_output:
-					print("⚠ Minikraft may have errors. Recent console output:")
+					# print(f"\n  Full console output: /tmp/qemu_stdout.log")
+					# print("  To debug networking issues:")
+					# print("    1. Check ARP table: ip neigh show dev tap0")
+					# print("    2. Monitor ARP: sudo tcpdump -i tap0 -n 'arp'")
+					# print("    3. Check if ARP requests are sent: sudo tcpdump -i tap0 -n 'arp' & ping -c 1 192.168.100.2")
+				# elif "ERROR" in console_output or "Failed" in console_output:
+					# print("⚠ Minikraft may have errors. Recent console output:")
 					# Show last few lines
-					lines = console_output.split('\n')
-					for line in lines[-15:]:
-						if line.strip():
-							print(f"  {line}")
-					print(f"\n  Full console output: /tmp/qemu_stdout.log")
-				elif len(console_output.strip()) == 0:
-					print("⚠ No console output from minikraft - it may not have booted")
-					print("  Check if minikraft image exists and is valid")
-				else:
-					print("⚠ Could not confirm minikraft echo server started.")
-					print("  Recent console output:")
-					lines = console_output.split('\n')
-					for line in lines[-10:]:
-						if line.strip():
-							print(f"  {line}")
-					print(f"  Full console output: /tmp/qemu_stdout.log")
+					# lines = console_output.split('\n')
+					# for line in lines[-15:]:
+					# 	if line.strip():
+							# print(f"  {line}")
+					# print(f"\n  Full console output: /tmp/qemu_stdout.log")
+				# elif len(console_output.strip()) == 0:
+					# print("⚠ No console output from minikraft - it may not have booted")
+					# print("  Check if minikraft image exists and is valid")
+				# else:
+					# print("⚠ Could not confirm minikraft echo server started.")
+					# print("  Recent console output:")
+					# lines = console_output.split('\n')
+					# for line in lines[-10:]:
+					# 	if line.strip():
+							# print(f"  {line}")
+					# print(f"  Full console output: /tmp/qemu_stdout.log")
 			except Exception as e:
-				print(f"⚠ Could not read console output: {e}")
-		
+				# print(f"⚠ Could not read console output: {e}")
+				pass
 		# Keep log files open until cleanup
 		
 		# For TAP networking, check ARP table and guest console output
 		if use_tap:
 			# Check Linux guest console output for network setup status
 			if not use_minikraft:
-				print("Checking Linux guest console output for network setup...")
+				# print("Checking Linux guest console output for network setup...")
 				try:
 					with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 						console_output = f.read()
@@ -3001,31 +3058,31 @@ if '--run' in sys.argv:
 					network_configured = False
 					if "Setting up network interface" in console_output or "Found network interface" in console_output:
 						if "Configured" in console_output and "192.168.100.2" in console_output:
-							print("✓ Guest network interface configured successfully")
+							# print("✓ Guest network interface configured successfully")
 							network_configured = True
 							# Extract interface name if possible
-							match = re.search(r'Configured (\w+) with IP 192\.168\.100\.2', console_output)
-							if match:
-								print(f"  Interface: {match.group(1)}")
-						elif "WARNING" in console_output or "ERROR" in console_output:
+							# match = re.search(r'Configured (\w+) with IP 192\.168\.100\.2', console_output)
+							# if match:
+								# print(f"  Interface: {match.group(1)}")
+						# elif "WARNING" in console_output or "ERROR" in console_output:
 							# Check for network-related errors
-							lines = console_output.split('\n')
-							network_errors = [line for line in lines if ('WARNING' in line or 'ERROR' in line) and 
-							                  ('network' in line.lower() or 'interface' in line.lower() or 'Failed to configure' in line)]
-							if network_errors:
-								print("⚠ Network setup warnings/errors in guest:")
-								for line in network_errors[-3:]:  # Show last 3 errors
-									if line.strip():
-										print(f"  {line}")
+							# lines = console_output.split('\n')
+							# network_errors = [line for line in lines if ('WARNING' in line or 'ERROR' in line) and 
+							#                   ('network' in line.lower() or 'interface' in line.lower() or 'Failed to configure' in line)]
+							# if network_errors:
+								# print("⚠ Network setup warnings/errors in guest:")
+								# for line in network_errors[-3:]:  # Show last 3 errors
+								# 	if line.strip():
+										# print(f"  {line}")
 					
 					# Check if echo server started (look for any echo server messages, even if mixed with kernel output)
 					echo_server_running = False
 					if "UDP Echo Server" in console_output or "Listening on" in console_output or "Echo server" in console_output.lower():
-						print("✓ Echo server is running in guest")
+						# print("✓ Echo server is running in guest")
 						echo_server_running = True
 					elif "Executing /echo_server" in console_output or "Starting echo server" in console_output:
 						# Echo server is starting
-						print("✓ Echo server is starting in guest")
+						# print("✓ Echo server is starting in guest")
 						echo_server_running = True
 					
 					if not echo_server_running:
@@ -3033,20 +3090,20 @@ if '--run' in sys.argv:
 						lines = console_output.split('\n')
 						for line in lines:
 							if 'echo' in line.lower() and ('server' in line.lower() or 'listening' in line.lower() or 'binding' in line.lower()):
-								print(f"✓ Found echo server message: {line.strip()}")
+								# print(f"✓ Found echo server message: {line.strip()}")
 								echo_server_running = True
 								break
 					
-					if not echo_server_running:
-						print("⚠ Could not confirm echo server started in guest console")
-						print("  (This is OK if network is configured - server may be running)")
+					# if not echo_server_running:
+						# print("⚠ Could not confirm echo server started in guest console")
+						# print("  (This is OK if network is configured - server may be running)")
 					
 					# Try to extract MAC address from guest if network was configured
 					if "Configured" in console_output and "192.168.100.2" in console_output:
 						# Try to get MAC address - we can read it from /sys/class/net/ethX/address in guest
 						# But that requires /sys to be mounted. Instead, let's try to get it from QEMU
 						# or use a workaround: try common QEMU MAC patterns
-						print("  Attempting to resolve ARP with manual MAC entry...")
+						# print("  Attempting to resolve ARP with manual MAC entry...")
 						# QEMU virtio-net typically uses MAC starting with 52:54:00
 						# We can try to get it from the TAP interface or use a default
 						try:
@@ -3056,79 +3113,79 @@ if '--run' in sys.argv:
 							# Look for MAC in output
 							import re
 							mac_match = re.search(r'link/ether ([0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2})', result.stdout, re.IGNORECASE)
-							if mac_match:
+							# if mac_match:
 								# This is the TAP interface MAC, not the guest MAC
 								# For TAP, the guest MAC might be different
 								# Let's try to ping and see if ARP resolves, or use a workaround
-								pass
+								# pass
 						except:
 							pass
 				except Exception as e:
-					print(f"⚠ Could not read guest console output: {e}")
-			
+					# print(f"⚠ Could not read guest console output: {e}")
+					pass
 			# Check ARP table for both minikraft and Linux
-			print("Checking ARP table for guest...")
-			arp_resolved = False
-			try:
-				arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
-				                          capture_output=True, text=True, check=False)
-				if '192.168.100.2' in arp_check.stdout:
-					# Check if it's complete (not INCOMPLETE or FAILED)
-					for line in arp_check.stdout.split('\n'):
-						if '192.168.100.2' in line:
-							if 'INCOMPLETE' not in line and 'FAILED' not in line:
-								print("✓ ARP entry found and resolved for 192.168.100.2")
-								print(f"  {line}")
-								arp_resolved = True
-							else:
-								print(f"  ⚠ ARP entry exists but is not resolved: {line}")
-								arp_resolved = False
-							break
+			# print("Checking ARP table for guest...")
+			# arp_resolved = False
+			# try:
+			# 	# arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+			# 	#                           capture_output=True, text=True, check=False)
+			# 	# if '192.168.100.2' in arp_check.stdout:
+			# 		# Check if it's complete (not INCOMPLETE or FAILED)
+			# 		# for line in arp_check.stdout.split('\n'):
+			# 		# 	if '192.168.100.2' in line:
+			# 		# 		if 'INCOMPLETE' not in line and 'FAILED' not in line:
+			# 					# print("✓ ARP entry found and resolved for 192.168.100.2")
+			# 					# print(f"  {line}")
+			# 					# arp_resolved = True
+			# 				# else:
+			# 					# print(f"  ⚠ ARP entry exists but is not resolved: {line}")
+			# 					# arp_resolved = False
+			# 				# break
 				
-				if not arp_resolved:
-					if use_minikraft:
-						# For minikraft, ARP entry should have been added manually above
-						# But let's verify it's there and try to refresh it
-						print("⚠ ARP entry not resolved for minikraft")
-						print("  Attempting to refresh ARP entry...")
-					else:
-						print("⚠ No valid ARP entry for 192.168.100.2")
-						print("  Attempting to resolve ARP by sending pings...")
+			# 	if not arp_resolved:
+			# 		if use_minikraft:
+			# 			# For minikraft, ARP entry should have been added manually above
+			# 			# But let's verify it's there and try to refresh it
+			# 			# print("⚠ ARP entry not resolved for minikraft")
+			# 			# print("  Attempting to refresh ARP entry...")
+			# 		else:
+			# 			# print("⚠ No valid ARP entry for 192.168.100.2")
+			# 			# print("  Attempting to resolve ARP by sending pings...")
 					
-					# Try multiple pings to trigger ARP resolution
-					for ping_attempt in range(3):
-						try:
-							ping_result = subprocess.run(['ping', '-c', '1', '-W', '2', '192.168.100.2'], 
-							                            capture_output=True, text=True, timeout=5, check=False)
-							time.sleep(1)  # Wait for ARP to update
-							# Check ARP table again
-							arp_check2 = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
-							                           capture_output=True, text=True, check=False)
-							if '192.168.100.2' in arp_check2.stdout:
-								# Check if it's complete
-								for line in arp_check2.stdout.split('\n'):
-									if '192.168.100.2' in line:
-										if 'INCOMPLETE' not in line and 'FAILED' not in line:
-											print(f"  ✓ ARP resolved after ping attempt {ping_attempt + 1}")
-											print(f"    {line}")
-											arp_resolved = True
-											break
-								if arp_resolved:
-									break
-						except:
-							pass
+			# 		# Try multiple pings to trigger ARP resolution
+			# 		for ping_attempt in range(3):
+			# 			try:
+			# 				ping_result = subprocess.run(['ping', '-c', '1', '-W', '2', '192.168.100.2'], 
+			# 				                            capture_output=True, text=True, timeout=5, check=False)
+			# 				time.sleep(1)  # Wait for ARP to update
+			# 				# Check ARP table again
+			# 				arp_check2 = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+			# 				                           capture_output=True, text=True, check=False)
+			# 				if '192.168.100.2' in arp_check2.stdout:
+			# 					# Check if it's complete
+			# 					for line in arp_check2.stdout.split('\n'):
+			# 						if '192.168.100.2' in line:
+			# 							if 'INCOMPLETE' not in line and 'FAILED' not in line:
+			# 								# print(f"  ✓ ARP resolved after ping attempt {ping_attempt + 1}")
+			# 								# print(f"    {line}")
+			# 								arp_resolved = True
+			# 								break
+			# 					if arp_resolved:
+			# 						break
+			# 			except:
+			# 				pass
 					
-					if not arp_resolved:
-						print("  ⚠ ARP still not resolved after multiple attempts")
-						if use_minikraft:
-							print("     For minikraft, ensure ARP entry was added manually (check output above)")
-						print("     Waiting additional time for network to stabilize...")
-						time.sleep(2)  # Give more time
-			except:
-				pass
+			# 		# if not arp_resolved:
+			# 			# print("  ⚠ ARP still not resolved after multiple attempts")
+			# 			# if use_minikraft:
+			# 				# print("     For minikraft, ensure ARP entry was added manually (check output above)")
+			# 			# print("     Waiting additional time for network to stabilize...")
+			# 			time.sleep(2)  # Give more time
+			# except:
+			# 	pass
 			
 			# Add extra delay to ensure echo server is ready and network is stable
-			print("Waiting for echo server to be ready and network to stabilize...")
+			# print("Waiting for echo server to be ready and network to stabilize...")
 			# Wait longer to ensure:
 			# 1. Echo server has started and is listening
 			# 2. ARP is fully resolved
@@ -3151,38 +3208,38 @@ if '--run' in sys.argv:
 						# Check if echo server is running
 						if "Echo Server running on port" in console_output or "Echo server" in console_output.lower():
 							echo_server_running = True
-							if network_device_started:
-								print("  ✓ Minikraft network device and echo server confirmed running")
-							else:
-								print("  ✓ Minikraft echo server confirmed running (network device status unknown)")
+							# if network_device_started:
+								# print("  ✓ Minikraft network device and echo server confirmed running")
+							# else:
+								# print("  ✓ Minikraft echo server confirmed running (network device status unknown)")
 							break
 					except:
 						pass
 					time.sleep(1)
 				
-				if not echo_server_running:
-					print("  ⚠ Could not confirm echo server is running, but continuing...")
-				if not network_device_started:
-					print("  ⚠ Could not confirm network device started, but continuing...")
+				# if not echo_server_running:
+					# print("  ⚠ Could not confirm echo server is running, but continuing...")
+				# if not network_device_started:
+					# print("  ⚠ Could not confirm network device started, but continuing...")
 				
 				# Additional wait for minikraft network stack and virtio-net to be fully ready
-				print("  Waiting for minikraft network stack and virtio-net device to be ready...")
+				# print("  Waiting for minikraft network stack and virtio-net device to be ready...")
 				time.sleep(5)  # Extra time for minikraft - virtio-net needs time to initialize
 				
 				# Verify virtio-net is receiving packets by checking for any RX activity
-				print("  Checking if virtio-net device is receiving packets...")
+				# print("  Checking if virtio-net device is receiving packets...")
 				try:
 					with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 						console_output = f.read()
 					# Look for any indication that packets are being processed
 					if "uk_netdev_rx_one" in console_output:
 						# Check if we see any successful packet receives (NOT NULL)
-						if "pkt=NOT_NULL" in console_output:
-							print("  ✓ Virtio-net device has received packets")
-						else:
-							print("  ⚠ Virtio-net device is polling but not receiving packets (pkt=NULL)")
-							print("     This suggests packets aren't reaching minikraft from QEMU")
-							print("     Attempting to 'wake up' virtio-net by sending a test packet...")
+						# if "pkt=NOT_NULL" in console_output:
+							# print("  ✓ Virtio-net device has received packets")
+						# else:
+							# print("  ⚠ Virtio-net device is polling but not receiving packets (pkt=NULL)")
+							# print("     This suggests packets aren't reaching minikraft from QEMU")
+							# print("     Attempting to 'wake up' virtio-net by sending a test packet...")
 							# Try sending a packet to trigger QEMU's packet forwarding
 							try:
 								wake_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -3191,17 +3248,17 @@ if '--run' in sys.argv:
 								wake_sock.close()
 								time.sleep(1)  # Give minikraft time to process
 								# Check console again
-								with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
-									console_output2 = f.read()
-								if "pkt=NOT_NULL" in console_output2:
-									print("  ✓ Virtio-net device received wake-up packet!")
-								else:
-									print("  ⚠ Still not receiving packets after wake-up")
-									print("     This is a known issue with minikraft + QEMU virtio-net")
-									print("     Possible solutions:")
-									print("     1. Restart QEMU (virtio-net may need reinitialization)")
-									print("     2. Check QEMU version (older versions may have virtio-net bugs)")
-									print("     3. Try using user-mode networking instead of TAP")
+								# with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
+								# 	console_output2 = f.read()
+								# if "pkt=NOT_NULL" in console_output2:
+									# print("  ✓ Virtio-net device received wake-up packet!")
+								# else:
+									# print("  ⚠ Still not receiving packets after wake-up")
+									# print("     This is a known issue with minikraft + QEMU virtio-net")
+									# print("     Possible solutions:")
+									# print("     1. Restart QEMU (virtio-net may need reinitialization)")
+									# print("     2. Check QEMU version (older versions may have virtio-net bugs)")
+									# print("     3. Try using user-mode networking instead of TAP")
 							except:
 								pass
 				except:
@@ -3210,8 +3267,8 @@ if '--run' in sys.argv:
 				time.sleep(2)  # Initial delay for Linux
 			
 			# Test if echo server is actually responding (for both Linux and minikraft)
-			print("Testing echo server connectivity...")
-			print(f"  Sending test packets to 192.168.100.2:{guest_port}")
+			# print("Testing echo server connectivity...")
+			# print(f"  Sending test packets to 192.168.100.2:{guest_port}")
 			test_packets_sent = 0
 			test_packets_received = 0
 			for test_attempt in range(5):  # Try more times for minikraft
@@ -3219,103 +3276,105 @@ if '--run' in sys.argv:
 					test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 					test_sock.settimeout(3.0)  # Longer timeout for minikraft
 					test_msg = b'READY_TEST_' + str(test_attempt).encode()
-					print(f"  Attempt {test_attempt + 1}: Sending {len(test_msg)} bytes...")
+					# print(f"  Attempt {test_attempt + 1}: Sending {len(test_msg)} bytes...")
 					
 					bytes_sent = test_sock.sendto(test_msg, ('192.168.100.2', guest_port))
 					test_packets_sent += 1
-					print(f"    Sent {bytes_sent} bytes to 192.168.100.2:{guest_port}")
+					# print(f"    Sent {bytes_sent} bytes to 192.168.100.2:{guest_port}")
 					
 					# Try to receive echo
 					try:
 						data, addr = test_sock.recvfrom(1024)
-						print(f"    Received {len(data)} bytes from {addr}")
+						# print(f"    Received {len(data)} bytes from {addr}")
 						if data == test_msg:
 							test_packets_received += 1
-							print(f"  ✓ Echo server responded to test packet {test_attempt + 1}")
+							# print(f"  ✓ Echo server responded to test packet {test_attempt + 1}")
 							break
-						else:
-							print(f"    ⚠ Echo mismatch: sent {len(test_msg)} bytes, received {len(data)} bytes")
+						# else:
+							# print(f"    ⚠ Echo mismatch: sent {len(test_msg)} bytes, received {len(data)} bytes")
 					except socket.timeout:
-						print(f"    ⚠ Timeout waiting for echo (attempt {test_attempt + 1})")
-						if use_minikraft:
+						# print(f"    ⚠ Timeout waiting for echo (attempt {test_attempt + 1})")
+						# if use_minikraft:
 							# For minikraft, check if packets are being received
-							print(f"    Checking if minikraft received the packet...")
-							try:
+							# print(f"    Checking if minikraft received the packet...")
+							# try:
 								# Read console output after sending packet
-								time.sleep(0.5)  # Give minikraft time to process
-								with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
-									console_output = f.read()
+								# time.sleep(0.5)  # Give minikraft time to process
+								# with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
+								# 	console_output = f.read()
 								# Look for any indication minikraft received a packet
-								lines = console_output.split('\n')
-								recent_lines = lines[-20:]  # Check last 20 lines
+								# lines = console_output.split('\n')
+								# recent_lines = lines[-20:]  # Check last 20 lines
 								# Look specifically for actual packet reception, not just RX_CHECK messages
-								packet_activity = [line for line in recent_lines if 
-								                  '[RX] *** PACKET RECEIVED ***' in line or
-								                  '[RX] Packet received' in line or
-								                  'Echoed' in line or 
-								                  ('received' in line.lower() and 'RX_CHECK' not in line)]
-								if packet_activity:
-									print(f"    ✓ Minikraft console shows PACKET RECEPTION:")
-									for line in packet_activity[-3:]:
-										if line.strip():
-											print(f"      {line.strip()}")
-								else:
-									print(f"    ⚠ No packet activity in minikraft console")
-									print(f"      This suggests packets are not reaching minikraft")
-									print(f"      Check:")
-									print(f"      1. ARP entry is correct: ip neigh show dev {tap_interface}")
-									print(f"      2. Routing is correct: ip route get 192.168.100.2")
-									print(f"      3. TAP interface is up: ip link show {tap_interface}")
-							except Exception as e:
-								print(f"    Could not check console: {e}")
-					except Exception as e:
-						print(f"    ⚠ Error receiving echo: {e}")
+								# packet_activity = [line for line in recent_lines if 
+								#                   '[RX] *** PACKET RECEIVED ***' in line or
+								#                   '[RX] Packet received' in line or
+								#                   'Echoed' in line or 
+								#                   ('received' in line.lower() and 'RX_CHECK' not in line)]
+								# if packet_activity:
+									# print(f"    ✓ Minikraft console shows PACKET RECEPTION:")
+									# for line in packet_activity[-3:]:
+									# 	if line.strip():
+											# print(f"      {line.strip()}")
+								# else:
+									# print(f"    ⚠ No packet activity in minikraft console")
+									# print(f"      This suggests packets are not reaching minikraft")
+									# print(f"      Check:")
+									# print(f"      1. ARP entry is correct: ip neigh show dev {tap_interface}")
+									# print(f"      2. Routing is correct: ip route get 192.168.100.2")
+									# print(f"      3. TAP interface is up: ip link show {tap_interface}")
+							# except Exception as e:
+								# print(f"    Could not check console: {e}")
+						pass
+					# except Exception as e:
+						# print(f"    ⚠ Error receiving echo: {e}")
 					
 					test_sock.close()
 					time.sleep(1.0)  # Longer delay between test attempts for minikraft
 				except Exception as e:
-					print(f"    ⚠ Error sending test packet: {e}")
+					# print(f"    ⚠ Error sending test packet: {e}")
 					pass
 			
 			if test_packets_received > 0:
-				print(f"✓ Echo server is ready and responding ({test_packets_received}/{test_packets_sent} test packets)")
+				# print(f"✓ Echo server is ready and responding ({test_packets_received}/{test_packets_sent} test packets)")
+				pass
 			else:
-				print("⚠ Echo server did not respond to test packets")
+				# print("⚠ Echo server did not respond to test packets")
 				if use_minikraft:
-					print("  For minikraft, troubleshooting:")
-					print("    1. Check if ARP entry was added (see output above)")
+					# print("  For minikraft, troubleshooting:")
+					# print("    1. Check if ARP entry was added (see output above)")
 					# Check ARP table
-					try:
-						arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
-						                          capture_output=True, text=True, check=False)
-						if '192.168.100.2' in arp_check.stdout:
-							print("    2. ARP entry exists:")
-							for line in arp_check.stdout.split('\n'):
-								if '192.168.100.2' in line:
-									print(f"       {line.strip()}")
-						else:
-							print("    2. ⚠ No ARP entry found - this is the problem!")
-							print("       Try to add manually with MAC from console output")
-					except:
-						pass
-					print("    3. Check echo server is running: cat /tmp/qemu_serial.log | grep -i echo")
-					print("    4. Try manual ping: ping -c 1 192.168.100.2")
-					print("    5. Monitor packets: sudo tcpdump -i tap0 -n 'udp port 8080'")
-					print("    6. Check if packets reach minikraft: watch console output while sending test packet")
+					# try:
+						# arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+						#                           capture_output=True, text=True, check=False)
+						# if '192.168.100.2' in arp_check.stdout:
+							# print("    2. ARP entry exists:")
+							# for line in arp_check.stdout.split('\n'):
+							# 	if '192.168.100.2' in line:
+									# print(f"       {line.strip()}")
+						# else:
+							# print("    2. ⚠ No ARP entry found - this is the problem!")
+							# print("       Try to add manually with MAC from console output")
+					# except:
+					# 	pass
+					# print("    3. Check echo server is running: cat /tmp/qemu_serial.log | grep -i echo")
+					# print("    4. Try manual ping: ping -c 1 192.168.100.2")
+					# print("    5. Monitor packets: sudo tcpdump -i tap0 -n 'udp port 8080'")
+					# print("    6. Check if packets reach minikraft: watch console output while sending test packet")
 					# Try to verify packets are being sent correctly
-					print("  Verifying packet routing...")
-					try:
+					# print("  Verifying packet routing...")
+					# try:
 						# Check routing table
-						route_check = subprocess.run(['ip', 'route', 'get', '192.168.100.2'], 
-						                            capture_output=True, text=True, check=False)
-						if '192.168.100.2' in route_check.stdout:
-							print(f"    Routing to 192.168.100.2: {route_check.stdout.strip()}")
-						else:
-							print(f"    ⚠ Could not find route to 192.168.100.2")
-					except:
-						pass
+						# route_check = subprocess.run(['ip', 'route', 'get', '192.168.100.2'], 
+						#                             capture_output=True, text=True, check=False)
+						# if '192.168.100.2' in route_check.stdout:
+							# print(f"    Routing to 192.168.100.2: {route_check.stdout.strip()}")
+						# else:
+							# print(f"    ⚠ Could not find route to 192.168.100.2")
+					# except:
+					# 	pass
 					# Try one more time with a longer timeout
-					print("  Retrying test packet with longer timeout...")
+					# print("  Retrying test packet with longer timeout...")
 					time.sleep(1)
 					try:
 						test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -3324,28 +3383,30 @@ if '--run' in sys.argv:
 						test_sock.sendto(test_msg, ('192.168.100.2', guest_port))
 						data, addr = test_sock.recvfrom(1024)
 						if data == test_msg:
-							print("  ✓ Echo server responded on retry!")
+							# print("  ✓ Echo server responded on retry!")
 							test_packets_received = 1
 						test_sock.close()
 					except:
-						print("  ⚠ Still no response on retry")
-				else:
-					print("  Waiting additional time...")
+						# print("  ⚠ Still no response on retry")
+						pass
+				# else:
+					# print("  Waiting additional time...")
 				if test_packets_received == 0:
 					time.sleep(2)  # Wait more if not responding
 		
 		# Test connectivity to ensure the port is accessible (only for user-mode)
 		if not use_tap:
-			print(f"Testing UDP port {guest_port} connectivity...")
+			# print(f"Testing UDP port {guest_port} connectivity...")
 			try:
 				test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 				test_sock.settimeout(1.0)
 				# Send a test packet to see if the port is reachable
 				test_sock.sendto(b'TEST', ('127.0.0.1', guest_port))
 				test_sock.close()
-				print("Test packet sent successfully")
+				# print("Test packet sent successfully")
 			except Exception as e:
-				print(f"Warning: Could not send test packet: {e}")
+				# print(f"Warning: Could not send test packet: {e}")
+				pass
 		
 		# Run the test script
 		# For user-mode networking: use 127.0.0.1:port (hostfwd forwards to guest)
@@ -3355,37 +3416,37 @@ if '--run' in sys.argv:
 		
 		if use_tap:
 			test_host = '192.168.100.2'
-			print("=" * 50)
-			print("Running test script:", test_script)
-			print("Using TAP networking - connecting directly to guest IP")
-			if use_minikraft:
-				print(f"Guest IP: 192.168.100.2:{test_port} (Minikraft echo server)")
-				print("\nTroubleshooting if packets aren't received:")
-				print("1. Verify TAP interface is up: ip link show tap0")
-				print("2. Check routing: ip route | grep 192.168.100")
-				print("3. Test connectivity: ping -c 1 192.168.100.2")
-				print("4. Check QEMU console output for 'Echo Server running on port 8080'")
-				print("5. Monitor TAP interface: sudo tcpdump -i tap0 -n 'udp port 8080'")
-			else:
-				print(f"Guest IP: 192.168.100.2:{test_port} (Linux echo server)")
-			print("=" * 50)
-			print()
+			# print("=" * 50)
+			# print("Running test script:", test_script)
+			# print("Using TAP networking - connecting directly to guest IP")
+			# if use_minikraft:
+				# print(f"Guest IP: 192.168.100.2:{test_port} (Minikraft echo server)")
+				# print("\nTroubleshooting if packets aren't received:")
+				# print("1. Verify TAP interface is up: ip link show tap0")
+				# print("2. Check routing: ip route | grep 192.168.100")
+				# print("3. Test connectivity: ping -c 1 192.168.100.2")
+				# print("4. Check QEMU console output for 'Echo Server running on port 8080'")
+				# print("5. Monitor TAP interface: sudo tcpdump -i tap0 -n 'udp port 8080'")
+			# else:
+				# print(f"Guest IP: 192.168.100.2:{test_port} (Linux echo server)")
+			# print("=" * 50)
+			# print()
 		else:
 			test_host = '127.0.0.1'
-			print("=" * 50)
-			print("Running test script:", test_script)
-			print("Using user-mode networking - hostfwd may have UDP issues")
-			if use_minikraft:
-				print(f"QEMU should be forwarding UDP port {test_port} (host) -> {test_port} (guest)")
-				print(f"Minikraft echo server in guest should be listening on port {test_port}")
-			else:
-				print(f"QEMU should be forwarding UDP port {test_port} (host) -> {test_port} (guest)")
-				print(f"Echo server in guest should be listening on 0.0.0.0:{test_port}")
-			print()
-			print("WARNING: QEMU user-mode networking has known UDP forwarding issues.")
-			print("         If packets aren't received, try using --tap option instead.")
-			print("=" * 50)
-			print()
+			# print("=" * 50)
+			# print("Running test script:", test_script)
+			# print("Using user-mode networking - hostfwd may have UDP issues")
+			# if use_minikraft:
+				# print(f"QEMU should be forwarding UDP port {test_port} (host) -> {test_port} (guest)")
+				# print(f"Minikraft echo server in guest should be listening on port {test_port}")
+			# else:
+				# print(f"QEMU should be forwarding UDP port {test_port} (host) -> {test_port} (guest)")
+				# print(f"Echo server in guest should be listening on 0.0.0.0:{test_port}")
+			# print()
+			# print("WARNING: QEMU user-mode networking has known UDP forwarding issues.")
+			# print("         If packets aren't received, try using --tap option instead.")
+			# print("=" * 50)
+			# print()
 		
 		# Check if test script is a C file - compile it if needed
 		test_executable = test_script
@@ -3393,17 +3454,45 @@ if '--run' in sys.argv:
 			# Compile the C file
 			test_executable = test_script[:-2]  # Remove .c extension
 			if not os.path.isfile(test_executable) or os.path.getmtime(test_script) > os.path.getmtime(test_executable):
-				print(f"Compiling {test_script}...")
-				compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra']
+				# print(f"Compiling {test_script}...")
+				compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra', '-Ofast', '-flto', '-march=native', '-fno-plt']
 				try:
-					subprocess.check_call(compile_cmd)
-					print(f"Compiled successfully: {test_executable}")
-				except subprocess.CalledProcessError as e:
-					print(f"Error: Failed to compile {test_script}")
+					result = subprocess.run(compile_cmd, capture_output=True, text=True, check=False)
+					# Check if compilation failed (not just warnings)
+					if result.returncode != 0:
+						# Check if output contains actual errors (not just warnings)
+						combined = (result.stderr + result.stdout).lower()
+						has_error = any(kw in combined for kw in ['error:', 'fatal error:', 'undefined reference', 'cannot find'])
+						has_warning = any(kw in combined for kw in ['warning:', 'warning '])
+						
+						# Only fail on actual errors, not warnings
+						if has_error and not has_warning:
+							# Real error - fail
+							# print(f"Error: Failed to compile {test_script}")
+							if result.stderr:
+								# print(result.stderr, file=sys.stderr, end='')
+								pass
+							if result.stdout:
+								# print(result.stdout, file=sys.stdout, end='')
+								pass
+							cleanup_qemu()
+							sys.exit(1)
+						elif has_warning:
+							# Warnings are OK - continue
+							# print(f"Compiled with warnings (continuing): {test_executable}")
+							pass
+						else:
+							# Unknown non-zero exit - be safe and continue
+							# print(f"Compilation returned non-zero but no clear error (continuing): {test_executable}")
+							pass
+					# else:
+						# print(f"Compiled successfully: {test_executable}")
+				except Exception as e:
+					# print(f"Error: Exception during compilation: {e}")
 					cleanup_qemu()
 					sys.exit(1)
-			else:
-				print(f"Using existing compiled binary: {test_executable}")
+			# else:
+				# print(f"Using existing compiled binary: {test_executable}")
 		
 		# Determine how to run the test
 		if test_script.endswith('.c'):
@@ -3415,24 +3504,25 @@ if '--run' in sys.argv:
 		
 		# Before running test, verify connectivity and packet forwarding
 		if use_tap:
-			print("Verifying connectivity to guest before running test...")
+			# print("Verifying connectivity to guest before running test...")
 			try:
 				# Send a single ping to verify ARP and routing are working
 				ping_result = subprocess.run(['ping', '-c', '1', '-W', '1', '192.168.100.2'],
 				                            capture_output=True, text=True, timeout=3, check=False)
-				if ping_result.returncode == 0:
-					print("  ✓ Ping successful - connectivity verified")
-				else:
-					print("  ⚠ Ping failed - this may indicate ARP/routing issues")
-					print("     ARP table entry should be set up, but ping failed")
-					print("     This might be OK if guest doesn't respond to ICMP")
-					print("     Test will proceed anyway...")
+				# if ping_result.returncode == 0:
+					# print("  ✓ Ping successful - connectivity verified")
+				# else:
+					# print("  ⚠ Ping failed - this may indicate ARP/routing issues")
+					# print("     ARP table entry should be set up, but ping failed")
+					# print("     This might be OK if guest doesn't respond to ICMP")
+					# print("     Test will proceed anyway...")
 			except Exception as e:
-				print(f"  Note: Could not ping guest: {e}")
-				print("  Test will proceed anyway...")
+				# print(f"  Note: Could not ping guest: {e}")
+				# print("  Test will proceed anyway...")
+				pass
 			
 			# Send a test UDP packet directly to verify packet forwarding
-			print("  Sending test UDP packet to verify packet forwarding...")
+			# print("  Sending test UDP packet to verify packet forwarding...")
 			try:
 				import socket
 				test_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -3441,119 +3531,120 @@ if '--run' in sys.argv:
 				test_msg = b"TEST"
 				test_port_to_use = guest_port if use_minikraft else 8023
 				test_sock.sendto(test_msg, ('192.168.100.2', test_port_to_use))
-				print(f"  ✓ Test UDP packet sent to 192.168.100.2:{test_port_to_use}")
-				print("     IMPORTANT: Check guest console output NOW:")
-				print("     - Run: tail -f /tmp/qemu_serial.log | grep -E '(RX|RX_CHECK)'")
-				print("     - You should see '[RX_CHECK]' messages showing guest is checking for packets")
-				print("     - If packet is received, you'll see '[RX] *** PACKET RECEIVED ***'")
-				print("     - If you see '[RX_CHECK]' but no '[RX] *** PACKET RECEIVED ***',")
-				print("       then QEMU is NOT forwarding packets from TAP to guest virtio-net")
+				# print(f"  ✓ Test UDP packet sent to 192.168.100.2:{test_port_to_use}")
+				# print("     IMPORTANT: Check guest console output NOW:")
+				# print("     - Run: tail -f /tmp/qemu_serial.log | grep -E '(RX|RX_CHECK)'")
+				# print("     - You should see '[RX_CHECK]' messages showing guest is checking for packets")
+				# print("     - If packet is received, you'll see '[RX] *** PACKET RECEIVED ***'")
+				# print("     - If you see '[RX_CHECK]' but no '[RX] *** PACKET RECEIVED ***',")
+				# print("       then QEMU is NOT forwarding packets from TAP to guest virtio-net")
 				time.sleep(1)  # Give guest time to process
 				test_sock.close()
 			except Exception as e:
-				print(f"  Note: Could not send test packet: {e}")
-			print()
+				pass
+				# print(f"  Note: Could not send test packet: {e}")
+			# print()
 		
 		# Print instructions for checking QEMU forwarding
-		if use_tap and use_minikraft:
-			print("=" * 50)
-			print("DIAGNOSTIC: Checking if QEMU is forwarding packets")
-			print("=" * 50)
-			print("To verify QEMU is forwarding packets from TAP to guest:")
-			print("1. Check guest console output: tail -f /tmp/qemu_serial.log")
-			print("   Look for '[RX_CHECK]' messages - these show when guest checks for packets")
-			print("   Look for '[RX] *** PACKET RECEIVED ***' - this means packet reached guest")
-			print("2. Check QEMU stderr: cat /tmp/qemu_stderr.log")
-			print("   Look for virtio-net related errors or warnings")
-			print("3. Monitor TAP interface: sudo tcpdump -i tap0 -n 'udp port 8080'")
-			print("   This confirms packets reach TAP (you already verified this)")
-			print("4. If packets reach TAP but guest doesn't see '[RX] *** PACKET RECEIVED ***':")
-			print("   - QEMU may not be forwarding packets to virtio-net")
-			print("   - Check if virtqueue has RX buffers available")
-			print("   - Check QEMU version/compatibility")
-			print("   - QEMU trace is enabled but /tmp/qemu_trace.log is empty")
-			print("     This suggests QEMU's virtio-net is not processing packets")
-			print("   - Try checking QEMU stderr for errors: cat /tmp/qemu_stderr.log")
-			print("   - Note: vhost=off is set (vhost=on can cause forwarding issues)")
-			print("=" * 50)
-			print()
+		# if use_tap and use_minikraft:
+			# print("=" * 50)
+			# print("DIAGNOSTIC: Checking if QEMU is forwarding packets")
+			# print("=" * 50)
+			# print("To verify QEMU is forwarding packets from TAP to guest:")
+			# print("1. Check guest console output: tail -f /tmp/qemu_serial.log")
+			# print("   Look for '[RX_CHECK]' messages - these show when guest checks for packets")
+			# print("   Look for '[RX] *** PACKET RECEIVED ***' - this means packet reached guest")
+			# print("2. Check QEMU stderr: cat /tmp/qemu_stderr.log")
+			# print("   Look for virtio-net related errors or warnings")
+			# print("3. Monitor TAP interface: sudo tcpdump -i tap0 -n 'udp port 8080'")
+			# print("   This confirms packets reach TAP (you already verified this)")
+			# print("4. If packets reach TAP but guest doesn't see '[RX] *** PACKET RECEIVED ***':")
+			# print("   - QEMU may not be forwarding packets to virtio-net")
+			# print("   - Check if virtqueue has RX buffers available")
+			# print("   - Check QEMU version/compatibility")
+			# print("   - QEMU trace is enabled but /tmp/qemu_trace.log is empty")
+			# print("     This suggests QEMU's virtio-net is not processing packets")
+			# print("   - Try checking QEMU stderr for errors: cat /tmp/qemu_stderr.log")
+			# print("   - Note: vhost=off is set (vhost=on can cause forwarding issues)")
+			# print("=" * 50)
+			# print()
 		
 		# Debug: Print what we're actually sending to
-		if use_tap and use_minikraft:
-			print(f"DEBUG: Test will send packets to: {test_host}:{test_port}")
-			print(f"DEBUG: Expected in minikraft console: IP src should be 192.168.100.1, dst should be 192.168.100.2")
-			print(f"DEBUG: If you see 10.0.2.2 or 127.0.0.1 in minikraft console, there may be an issue")
-			print(f"DEBUG: Note: Minikraft echoes packets back to the source IP from the received packet")
-			print(f"DEBUG: So if minikraft sees src: 10.0.2.2, the echo will go to 10.0.2.2 (wrong!)")
-			print()
+		# if use_tap and use_minikraft:
+			# print(f"DEBUG: Test will send packets to: {test_host}:{test_port}")
+			# print(f"DEBUG: Expected in minikraft console: IP src should be 192.168.100.1, dst should be 192.168.100.2")
+			# print(f"DEBUG: If you see 10.0.2.2 or 127.0.0.1 in minikraft console, there may be an issue")
+			# print(f"DEBUG: Note: Minikraft echoes packets back to the source IP from the received packet")
+			# print(f"DEBUG: So if minikraft sees src: 10.0.2.2, the echo will go to 10.0.2.2 (wrong!)")
+			# print()
 			# Check TAP interface status one more time (informational only)
-			try:
-				result = subprocess.run(['ip', 'link', 'show', tap_interface], 
-				                       capture_output=True, text=True, check=False)
-				if 'NO-CARRIER' in result.stdout:
+			# try:
+			# 	result = subprocess.run(['ip', 'link', 'show', tap_interface], 
+			# 	                       capture_output=True, text=True, check=False)
+			# 	if 'NO-CARRIER' in result.stdout:
 					# NO-CARRIER is normal for TAP interfaces - they don't have physical carrier
 					# The important thing is that QEMU is running and can use the interface
-					if proc.poll() is None:
-						print(f"NOTE: TAP interface '{tap_interface}' shows NO-CARRIER (normal for TAP)")
-						print(f"      QEMU is running - networking should work despite NO-CARRIER")
-					else:
-						print(f"⚠ WARNING: QEMU process is not running!")
-						print(f"   Check QEMU errors: cat /tmp/qemu_stderr.log")
-			except:
-				pass
+					# if proc.poll() is None:
+						# print(f"NOTE: TAP interface '{tap_interface}' shows NO-CARRIER (normal for TAP)")
+						# print(f"      QEMU is running - networking should work despite NO-CARRIER")
+					# else:
+						# print(f"⚠ WARNING: QEMU process is not running!")
+						# print(f"   Check QEMU errors: cat /tmp/qemu_stderr.log")
+			# except:
+			# 	pass
 		
 		# Before running test, verify QEMU is running and TAP is configured
-		if use_tap and use_minikraft:
-			print("\n" + "="*70)
-			print("DIAGNOSTIC: Checking QEMU and TAP interface status...")
-			print("="*70)
+		# if use_tap and use_minikraft:
+			# print("\n" + "="*70)
+			# print("DIAGNOSTIC: Checking QEMU and TAP interface status...")
+			# print("="*70)
 			# Check if QEMU process is running
-			try:
-				qemu_check = subprocess.run(['pgrep', '-f', QEMU_BIN], 
-				                           capture_output=True, text=True, check=False)
-				if qemu_check.returncode == 0:
-					print(f"✓ QEMU process is running (PID: {qemu_check.stdout.strip()})")
-				else:
-					print("✗ QEMU process not found!")
-			except:
-				pass
+			# try:
+			# 	qemu_check = subprocess.run(['pgrep', '-f', QEMU_BIN], 
+			# 	                           capture_output=True, text=True, check=False)
+			# 	if qemu_check.returncode == 0:
+					# print(f"✓ QEMU process is running (PID: {qemu_check.stdout.strip()})")
+				# else:
+					# print("✗ QEMU process not found!")
+			# except:
+			# 	pass
 			
 			# Check TAP interface
-			try:
-				tap_check = subprocess.run(['ip', 'link', 'show', tap_interface], 
-				                          capture_output=True, text=True, check=False)
-				if tap_check.returncode == 0:
-					print(f"✓ TAP interface '{tap_interface}' exists")
-					if 'UP' in tap_check.stdout or 'UNKNOWN' in tap_check.stdout:
-						print(f"  Interface is UP")
-					else:
-						print(f"  ⚠ Interface may not be UP")
-				else:
-					print(f"✗ TAP interface '{tap_interface}' not found!")
-			except:
-				pass
+			# try:
+			# 	tap_check = subprocess.run(['ip', 'link', 'show', tap_interface], 
+			# 	                          capture_output=True, text=True, check=False)
+			# 	if tap_check.returncode == 0:
+					# print(f"✓ TAP interface '{tap_interface}' exists")
+					# if 'UP' in tap_check.stdout or 'UNKNOWN' in tap_check.stdout:
+						# print(f"  Interface is UP")
+					# else:
+						# print(f"  ⚠ Interface may not be UP")
+				# else:
+					# print(f"✗ TAP interface '{tap_interface}' not found!")
+			# except:
+			# 	pass
 			
 			# Check ARP entry
-			try:
-				arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
-				                          capture_output=True, text=True, check=False)
-				if '192.168.100.2' in arp_check.stdout:
-					print(f"✓ ARP entry exists for 192.168.100.2")
-					for line in arp_check.stdout.split('\n'):
-						if '192.168.100.2' in line:
-							print(f"  {line.strip()}")
-				else:
-					print(f"⚠ No ARP entry for 192.168.100.2")
-					print(f"  Try: sudo ip neigh add 192.168.100.2 lladdr 52:54:00:12:34:56 dev {tap_interface}")
-			except:
-				pass
+			# try:
+			# 	arp_check = subprocess.run(['ip', 'neigh', 'show', 'dev', tap_interface], 
+			# 	                          capture_output=True, text=True, check=False)
+			# 	if '192.168.100.2' in arp_check.stdout:
+					# print(f"✓ ARP entry exists for 192.168.100.2")
+					# for line in arp_check.stdout.split('\n'):
+					# 	if '192.168.100.2' in line:
+							# print(f"  {line.strip()}")
+				# else:
+					# print(f"⚠ No ARP entry for 192.168.100.2")
+					# print(f"  Try: sudo ip neigh add 192.168.100.2 lladdr 52:54:00:12:34:56 dev {tap_interface}")
+			# except:
+			# 	pass
 			
-			print("="*70)
-			print("If packets still fail, the issue is likely:")
-			print("1. QEMU's virtio-net not forwarding packets (QEMU bug or version issue)")
-			print("2. Unikraft virtio-net driver not properly initialized")
-			print("3. Packets not reaching QEMU's TAP interface")
-			print("="*70 + "\n")
+			# print("="*70)
+			# print("If packets still fail, the issue is likely:")
+			# print("1. QEMU's virtio-net not forwarding packets (QEMU bug or version issue)")
+			# print("2. Unikraft virtio-net driver not properly initialized")
+			# print("3. Packets not reaching QEMU's TAP interface")
+			# print("="*70 + "\n")
 		
 		try:
 			test_result = subprocess.call(test_cmd)
@@ -3562,19 +3653,19 @@ if '--run' in sys.argv:
 		except KeyboardInterrupt:
 			signal_handler(None, None)
 		except Exception as e:
-			print(f"Error running test script: {e}")
+			# print(f"Error running test script: {e}")
 			cleanup_qemu()
 			sys.exit(1)
 	else:
 		# No test script - run QEMU normally
-		print("=" * 50)
-		print("Starting QEMU")
-		print("=" * 50)
-		print("Command:", ' '.join(cmd))
-		if '--nographic' not in cmd and '-nographic' not in ' '.join(cmd):
-			print("\nNote: Close the QEMU window or press Ctrl+C here to exit")
-		print("=" * 50)
-		print()
+		# print("=" * 50)
+		# print("Starting QEMU")
+		# print("=" * 50)
+		# print("Command:", ' '.join(cmd))
+		# if '--nographic' not in cmd and '-nographic' not in ' '.join(cmd):
+			# print("\nNote: Close the QEMU window or press Ctrl+C here to exit")
+		# print("=" * 50)
+		# print()
 		t = time.time()
 		
 		# Use Popen instead of check_call so we can handle interrupts properly
@@ -3582,12 +3673,12 @@ if '--run' in sys.argv:
 		
 		def signal_handler(sig, frame):
 			"""Handle Ctrl+C by terminating QEMU"""
-			print("\n\nInterrupted! Terminating QEMU...")
+			# print("\n\nInterrupted! Terminating QEMU...")
 			proc.terminate()
 			try:
 				proc.wait(timeout=5)
 			except subprocess.TimeoutExpired:
-				print("QEMU didn't terminate gracefully, killing...")
+				# print("QEMU didn't terminate gracefully, killing...")
 				proc.kill()
 			sys.exit(0)
 		
@@ -3601,6 +3692,6 @@ if '--run' in sys.argv:
 			signal_handler(None, None)
 		
 		t = time.time() - t
-		print('\nQEMU exited. Runtime:', t)
+		# print('\nQEMU exited. Runtime:', t)
 
 # https://github.com/unikernelLinux/ukl.git

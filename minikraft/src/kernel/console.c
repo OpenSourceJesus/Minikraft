@@ -55,71 +55,75 @@ void console_init(void) {
 }
 
 void console_putchar(char c) {
-    if (c == '\n') {
-        cursor_x = 0;
-        cursor_y++;
-        if (cursor_y >= VGA_HEIGHT) {
-            /* Scroll */
-            for (int y = 0; y < VGA_HEIGHT - 1; y++) {
-                for (int x = 0; x < VGA_WIDTH; x++) {
-                    vga_buffer[y * VGA_WIDTH + x] = vga_buffer[(y + 1) * VGA_WIDTH + x];
-                }
-            }
-            /* Clear last line */
-            for (int x = 0; x < VGA_WIDTH; x++) {
-                vga_buffer[(VGA_HEIGHT - 1) * VGA_WIDTH + x] = (unsigned short)0x0F00 | ' ';
-            }
-            cursor_y = VGA_HEIGHT - 1;
-        }
-    } else {
-        const int index = cursor_y * VGA_WIDTH + cursor_x;
-        vga_buffer[index] = (unsigned short)0x0F00 | c;
-        cursor_x++;
-        if (cursor_x >= VGA_WIDTH) {
-            cursor_x = 0;
-            cursor_y++;
-        }
-    }
+    // if (c == '\n') {
+    //     cursor_x = 0;
+    //     cursor_y++;
+    //     if (cursor_y >= VGA_HEIGHT) {
+    //         /* Scroll */
+    //         for (int y = 0; y < VGA_HEIGHT - 1; y++) {
+    //             for (int x = 0; x < VGA_WIDTH; x++) {
+    //                 vga_buffer[y * VGA_WIDTH + x] = vga_buffer[(y + 1) * VGA_WIDTH + x];
+    //             }
+    //         }
+    //         /* Clear last line */
+    //         for (int x = 0; x < VGA_WIDTH; x++) {
+    //             vga_buffer[(VGA_HEIGHT - 1) * VGA_WIDTH + x] = (unsigned short)0x0F00 | ' ';
+    //         }
+    //         cursor_y = VGA_HEIGHT - 1;
+    //     }
+    // } else {
+    //     const int index = cursor_y * VGA_WIDTH + cursor_x;
+    //     vga_buffer[index] = (unsigned short)0x0F00 | c;
+    //     cursor_x++;
+    //     if (cursor_x >= VGA_WIDTH) {
+    //         cursor_x = 0;
+    //         cursor_y++;
+    //     }
+    // }
+    (void)c;
 }
 
 void console_puts(const char *str) {
-    while (*str) {
-        console_putchar(*str++);
-    }
+    // while (*str) {
+    //     console_putchar(*str++);
+    // }
+    (void)str;
 }
 
 /* Also output to serial port for QEMU */
 void console_putchar_serial(char c) {
-    /* Skip if serial port not available */
-    if (!serial_available) {
-        return;
-    }
+    // /* Skip if serial port not available */
+    // if (!serial_available) {
+    //     return;
+    // }
     
-    /* COM1 port - wait for transmitter to be ready with timeout */
-    int timeout = 10000;  /* Prevent infinite hang */
-    while (((inb(0x3F8 + 5) & 0x20) == 0) && (timeout-- > 0));
+    // /* COM1 port - wait for transmitter to be ready with timeout */
+    // int timeout = 10000;  /* Prevent infinite hang */
+    // while (((inb(0x3F8 + 5) & 0x20) == 0) && (timeout-- > 0));
     
-    /* Only output if we didn't timeout */
-    if (timeout > 0) {
-        outb(0x3F8, c);
+    // /* Only output if we didn't timeout */
+    // if (timeout > 0) {
+    //     outb(0x3F8, c);
         
-        /* Also handle newline */
-        if (c == '\n') {
-            timeout = 10000;
-            while (((inb(0x3F8 + 5) & 0x20) == 0) && (timeout-- > 0));
-            if (timeout > 0) {
-                outb(0x3F8, '\r');
-            }
-        }
-    } else {
-        /* Timeout occurred - mark serial as unavailable */
-        serial_available = 0;
-    }
+    //     /* Also handle newline */
+    //     if (c == '\n') {
+    //         timeout = 10000;
+    //         while (((inb(0x3F8 + 5) & 0x20) == 0) && (timeout-- > 0));
+    //         if (timeout > 0) {
+    //             outb(0x3F8, '\r');
+    //         }
+    //     }
+    // } else {
+    //     /* Timeout occurred - mark serial as unavailable */
+    //     serial_available = 0;
+    // }
+    (void)c;
 }
 
 void console_puts_serial(const char *str) {
-    while (*str) {
-        console_putchar_serial(*str++);
-    }
+    // while (*str) {
+    //     console_putchar_serial(*str++);
+    // }
+    (void)str;
 }
 

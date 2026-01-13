@@ -170,15 +170,16 @@ static void print_formatted(const char *fmt, va_list args, int to_serial) {
 }
 
 void console_printf(const char *fmt, ...) {
-    va_list args_vga, args_serial;
-    va_start(args_vga, fmt);
-    va_start(args_serial, fmt);
+    // va_list args_vga, args_serial;
+    // va_start(args_vga, fmt);
+    // va_start(args_serial, fmt);
     
-    /* Print to both VGA and serial using separate va_lists */
-    print_formatted(fmt, args_vga, 0);  /* VGA */
-    print_formatted(fmt, args_serial, 1);  /* Serial */
+    // /* Print to both VGA and serial using separate va_lists */
+    // print_formatted(fmt, args_vga, 0);  /* VGA */
+    // print_formatted(fmt, args_serial, 1);  /* Serial */
     
-    va_end(args_vga);
-    va_end(args_serial);
+    // va_end(args_vga);
+    // va_end(args_serial);
+    (void)fmt;
 }
 

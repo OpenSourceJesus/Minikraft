@@ -157,6 +157,8 @@ class MiniKraftBuilder:
             
             cmd = [
                 f"{self.toolchain_prefix}gcc",
+                '-O3',
+                '-flto',
                 "-m32",
                 "-march=i686",
                 "-ffreestanding",
@@ -181,6 +183,8 @@ class MiniKraftBuilder:
             
             cmd = [
                 f"{self.toolchain_prefix}gcc",
+                '-O3',
+                '-flto',
                 "-m32",
                 "-ffreestanding",
                 "-fno-stack-protector",
