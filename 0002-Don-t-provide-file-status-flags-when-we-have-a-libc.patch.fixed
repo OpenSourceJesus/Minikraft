@@ -1,0 +1,19 @@
+From 5bba402a1fe30e6bbad90599ba9373edf3da3ad3 Mon Sep 17 00:00:00 2001
+From: Florian Schmidt <florian.schmidt@neclab.eu>
+Date: Wed, 17 Apr 2019 15:37:20 +0200
+Subject: [PATCH] Don't provide file status flags when we have a libc
+
+Instead, trust that they will show up during compilation, just maybe a
+bit later. Otherwise, we might very well end up with conflicting
+definitions for the values of these flags.
+
+Note: This patch is a no-op for this version of lwip as the include
+is already present and the file status flags section doesn't exist.
+
+Signed-off-by: Florian Schmidt <florian.schmidt@neclab.eu>
+---
+ src/include/lwip/sockets.h | 0
+ 1 file changed, 0 insertions(+), 0 deletions(-)
+
+-- 
+2.21.0

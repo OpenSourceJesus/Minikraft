@@ -21,12 +21,13 @@ BARE_METAL_DEFS = [
 ]
 
 class MiniKraftBuilder:
-    def __init__(self, source_dir="src", build_dir="build", arch="x86_64", network_type="user", bare_metal=False, qemu_path=None):
+    def __init__(self, source_dir="src", build_dir="build", arch="x86_64", network_type="user", bare_metal=False, qemu_path=None, echo_mode=False):
         self.source_dir = Path(source_dir)
         self.build_dir = Path(build_dir)
         self.arch = arch
         self.network_type = network_type  # "user" or "tap"
         self.bare_metal = bare_metal  # If True, disable virtio/networking
+        self.echo_mode = echo_mode  # If True, run echo server instead of Hello World
         self.toolchain_prefix = self._detect_toolchain()
         self.qemu_path = self._detect_qemu(qemu_path)
         self.display_backend = self._detect_display_backend()
@@ -155,10 +156,14 @@ class MiniKraftBuilder:
             # Use bare metal defines if building for bare metal
             defs = BARE_METAL_DEFS if self.bare_metal else DEFS
             
+            # Add echo mode define if enabled
+            if self.echo_mode:
+                defs = defs + ["-DECHO_MODE=1"]
+            
             cmd = [
                 f"{self.toolchain_prefix}gcc",
-                '-O3',
-                '-flto',
+                '-Ofast',
+                # '-flto',
                 "-m32",
                 "-march=i686",
                 "-ffreestanding",
@@ -183,8 +188,8 @@ class MiniKraftBuilder:
             
             cmd = [
                 f"{self.toolchain_prefix}gcc",
-                '-O3',
-                '-flto',
+                '-Ofast',
+                # '-flto',
                 "-m32",
                 "-ffreestanding",
                 "-fno-stack-protector",
@@ -437,6 +442,8 @@ def main():
                        help="Run QEMU with VNC display (connect with vncviewer localhost:5900)")
     parser.add_argument("--qemu-path", default=None,
                        help="Path to custom QEMU binary (default: auto-detect ../qemu/build/qemu-system-x86_64 or system QEMU)")
+    parser.add_argument("--echo", action="store_true",
+                       help="Run echo server test instead of Hello World")
     
     args = parser.parse_args()
     
@@ -446,7 +453,8 @@ def main():
         arch=args.arch,
         network_type=args.network,
         bare_metal=args.bare_metal,
-        qemu_path=args.qemu_path
+        qemu_path=args.qemu_path,
+        echo_mode=args.echo
     )
     
     try:

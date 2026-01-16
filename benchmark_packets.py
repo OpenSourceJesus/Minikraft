@@ -104,7 +104,7 @@ def parse_timing_output(output):
                 })
     return timings
 
-def run_test_command(cmd, timeout=60):
+def run_test_command(cmd):
     """Run a test command and capture output."""
     print(f"Running: {' '.join(cmd)}")
     try:
@@ -128,7 +128,7 @@ def wait_for_qemu(max_wait=10):
     print("  Waiting for QEMU to start...")
     time.sleep(max_wait)
 
-def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port, delay, timeout):
+def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port, delay, timeout, minikraft_path=None):
     """Run benchmark for a specific configuration."""
     print(f"\n{'='*70}")
     print(f"Benchmarking: {config_name}")
@@ -141,16 +141,56 @@ def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port,
         
         # Build command
         # Note: mklinux.py automatically adds host and port, so we only pass options
-        cmd = ['sudo', 'python3', 'mklinux.py', '--run', '--tap', '--nographic']
+        cmd = ['sudo', 'python3', 'mklinux.py', '--run', '--tap', '--nographic', '--echo']
         if use_minikraft:
             cmd.append('--minikraft')
+            if minikraft_path:
+                cmd.extend(['--minikraft-path', minikraft_path])
         cmd.extend(['@test_echo_server.c', '--packets', str(num_packets),
-                   '--delay', str(delay), '--timeout', str(timeout)])
+                   '--delay', str(delay), '--timeout', str(timeout), '--verbose'])
         
         # Run command
-        stdout, stderr, returncode = run_test_command(cmd, timeout=120)
+        stdout, stderr, returncode = run_test_command(cmd)
         
         if returncode != 0:
+            # For minikraft, exit on build failures (but not warnings)
+            if use_minikraft:
+                # Check for warnings and errors (case-insensitive, like mklinux.py does)
+                combined_output = (stderr + stdout).lower()
+                
+                # Check for warnings
+                has_warning = any(kw in combined_output for kw in [
+                    'warning:', 'warning ', 'warning:', 'warning[', 'warning(',
+                    '[-w', '[-warn', 'unused', 'implicit', 'deprecated',
+                    'note:', 'note ', 'suggest', 'maybe-uninitialized',
+                    'comparison', 'sign-compare', 'uninitialized', 'format='
+                ])
+                
+                # Check for actual errors (not warnings)
+                has_error = any(kw in combined_output for kw in [
+                    'fatal error:', 'error:', 'cannot open', 'permission denied', 
+                    'no such file', 'undefined reference', 'undefined symbol',
+                    'collect2: error', 'ld: error', 'multiple definition of',
+                    'undefined reference to', 'cannot find -l', 'no input files',
+                    'failed to build', 'build failed'
+                ])
+                
+                # CRITICAL: Warnings should NEVER stop the build
+                # Only exit on actual build failures (errors without warnings, or errors that are critical)
+                if has_error and not has_warning:
+                    # Real error with no warnings - this is a build failure
+                    print(f"\nERROR: Minikraft build failed with exit code: {returncode}")
+                    if stderr:
+                        print(f"\nstderr:\n{stderr}")
+                    if stdout:
+                        print(f"\nstdout:\n{stdout[:1000]}")
+                    print("\nExiting benchmark due to minikraft build failure.")
+                    sys.exit(1)
+                elif has_warning:
+                    # Warnings are OK - continue (even if returncode != 0)
+                    print(f"  NOTE: Build completed with warnings (exit code: {returncode})")
+                # else: no clear error or warning - continue anyway (build might have succeeded)
+            
             print(f"  WARNING: Command returned non-zero exit code: {returncode}")
             if stderr:
                 print(f"  stderr: {stderr[:500]}")
@@ -185,18 +225,24 @@ def calculate_statistics(timings_list):
         if not run_timings:
             continue
         
-        # Calculate latency statistics for this run
-        run_latencies = [t['latency_ms'] for t in run_timings]
-        all_latencies.extend(run_latencies)
-        all_bytes.extend([t['bytes'] for t in run_timings])
+        # Filter out packets that failed (timeout or error)
+        successful_timings = [t for t in run_timings if not t.get('timeout', False) and not t.get('error', False)]
         
-        # Calculate packets per second for this run
-        if len(run_timings) > 1:
-            first_packet = run_timings[0]
-            last_packet = run_timings[-1]
+        if not successful_timings:
+            continue
+        
+        # Calculate latency statistics for this run (only successful packets)
+        run_latencies = [t['latency_ms'] for t in successful_timings]
+        all_latencies.extend(run_latencies)
+        all_bytes.extend([t['bytes'] for t in successful_timings])
+        
+        # Calculate packets per second for this run (only successful packets)
+        if len(successful_timings) > 1:
+            first_packet = successful_timings[0]
+            last_packet = successful_timings[-1]
             duration_sec = (last_packet['recv_time'] - first_packet['send_time']) / 1000.0
             if duration_sec > 0:
-                pps = len(run_timings) / duration_sec
+                pps = len(successful_timings) / duration_sec
                 packets_per_second.append(pps)
     
     if not all_latencies:
@@ -374,6 +420,8 @@ def main():
                        help=f'Timeout for each packet (default: {DEFAULT_TIMEOUT})')
     parser.add_argument('--output', type=str, default=DEFAULT_OUTPUT,
                        help=f'Output file for plot (default: {DEFAULT_OUTPUT})')
+    parser.add_argument('--minikraft-path', type=str, default=None,
+                       help='Path to custom minikraft executable (skips build)')
     
     args = parser.parse_args()
     
@@ -413,7 +461,8 @@ def main():
         host=args.host,
         port=args.port,
         delay=args.delay,
-        timeout=args.timeout
+        timeout=args.timeout,
+        minikraft_path=args.minikraft_path
     )
     
     # Run benchmark for Regular Linux

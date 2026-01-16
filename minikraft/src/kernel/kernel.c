@@ -76,8 +76,12 @@ void kernel_main(void) {
     /* Call application main */
     console_puts_serial("[KERNEL] Calling application main...\n");
     console_puts("[KERNEL] Starting application...\n");
-    extern void app_main(void);
-    app_main();
+    extern void app_main(const char *arg);
+#ifdef ECHO_MODE
+    app_main("echo");
+#else
+    app_main(NULL);
+#endif
     console_puts_serial("[KERNEL] Application returned\n");
     
     /* Halt if app returns */
