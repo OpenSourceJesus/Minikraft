@@ -39,7 +39,6 @@ import shutil
 import signal
 import socket
 import time
-import re
 
 # Path to QEMU executable
 # Use --system-qemu flag to use system QEMU instead of custom build
@@ -1201,14 +1200,12 @@ if '--minikraft' not in sys.argv:
 			sys.exit(1)
 	# Echo server is a standalone C program, doesn't need Python
 	if '--static' in sys.argv:
-		cmd = 'gcc --static /tmp/test.c -o /tmp/test/echo_server -static-libgcc -lpthread -lm -Ofast -flto -march=native -fno-plt'.split()
+		cmd = 'gcc --static /tmp/test.c -o /tmp/test/echo_server -static-libgcc -lpthread -lm -Ofast -fno-plt'.split()
 	else:
 		cmd = [
 			'gcc',
 			'/tmp/test.c', '-o', '/tmp/test/echo_server', 
 			'-Ofast',
-			'-flto',
-			'-march=native',
 			'-fno-plt',
 			'-static-libgcc', 
 			'-lpthread', 
@@ -1231,15 +1228,13 @@ if '--minikraft' not in sys.argv:
 		
 		# Compile network setup wrapper
 		if '--static' in sys.argv:
-			init_cmd = 'gcc --static /tmp/init_network.c -o /tmp/test/init -static-libgcc -Ofast -flto -march=native -fno-plt'.split()
+			init_cmd = 'gcc --static /tmp/init_network.c -o /tmp/test/init -static-libgcc -Ofast -fno-plt'.split()
 		else:
 			init_cmd = [
 				'gcc',
 				'/tmp/init_network.c', '-o', '/tmp/test/init',
 				'-static-libgcc',
 				'-Ofast',
-				'-flto',
-				'-march=native',
 				'-fno-plt'
 			]
 		
@@ -1300,90 +1295,80 @@ use_tap = '--tap' in sys.argv
 use_minikraft = '--minikraft' in sys.argv
 use_echo = '--echo' in sys.argv
 
-# Check for custom minikraft executable path
-custom_minikraft_path = None
-if '--minikraft-path' in sys.argv:
-	minikraft_path_idx = sys.argv.index('--minikraft-path')
-	if minikraft_path_idx + 1 < len(sys.argv):
-		custom_minikraft_path = os.path.expanduser(sys.argv[minikraft_path_idx + 1])
-		if not os.path.isfile(custom_minikraft_path):
-			print(f"ERROR: Custom minikraft executable not found: {custom_minikraft_path}")
-			sys.exit(1)
-		print(f"Using custom minikraft executable: {custom_minikraft_path}")
-
 if use_minikraft:
-	# Only build if not using a custom path
-	if custom_minikraft_path is None:
-		# Check for --echo flag to run echo server test
-		# Clean before building with --echo to ensure fresh build with correct flags
-		if use_echo:
-			# Clean first to ensure fresh build with APP_ARG_ECHO define
-			clean_result = subprocess.run(['python3', 'build.py', 'clean'], 
-			                             cwd='minikraft', capture_output=True, text=True)
-			if clean_result.returncode != 0:
-				print(f"WARNING: Clean failed: {clean_result.stderr}", file=sys.stderr)
-		
-		cmd = 'python3 build.py build'
-		if use_tap:
-			cmd += ' --network=tap'
-		if use_echo:
-			cmd += ' --echo'
-		# Use check=False and manually check for real errors (not warnings)
-		result = subprocess.run(cmd.split(), cwd = 'minikraft', capture_output=True, text=True)
+	# Always clean before building to ensure consistent builds and avoid stale object files
+	# This prevents intermittent warnings and ensures the kernel is always fresh
+	clean_cmd = 'python3 build.py clean'
+	clean_result = subprocess.run(clean_cmd.split(), cwd = 'minikraft', capture_output=True, text=True)
+	if clean_result.returncode != 0:
+		print(f"WARNING: Clean command returned non-zero exit code: {clean_result.returncode}", file=sys.stderr)
+		if clean_result.stderr:
+			print(clean_result.stderr, file=sys.stderr, end='')
 	
-		# Always print output so user can see what happened
-		if result.stderr:
-			print(result.stderr, file=sys.stderr, end='')
-		if result.stdout:
-			print(result.stdout, file=sys.stdout, end='')
+	cmd = 'python3 build.py build'
+	if use_tap:
+		cmd += ' --network=tap'
+	if use_echo:
+		cmd += ' --echo'
+	# Use check=False and manually check for real errors (not warnings)
+	result = subprocess.run(cmd.split(), cwd = 'minikraft', capture_output=True, text=True)
 	
-		# Check if output contains warnings (which are OK) vs real errors
-		combined = (result.stderr + result.stdout).lower()
+	# Always print output so user can see what happened
+	if result.stderr:
+		print(result.stderr, file=sys.stderr, end='')
+	if result.stdout:
+		print(result.stdout, file=sys.stdout, end='')
 	
-		# Comprehensive warning detection - check for various warning formats
-		has_warning = any(kw in combined for kw in [
-			'warning:', 'warning ', 'warning:', 'warning[', 'warning(',
-			'[-w', '[-warn', 'unused', 'implicit', 'deprecated',
-			'note:', 'note ', 'suggest', 'maybe-uninitialized',
-			'comparison', 'sign-compare', 'uninitialized', 'format='
-		])
+	# Check if output contains warnings (which are OK) vs real errors
+	combined = (result.stderr + result.stdout).lower()
 	
-		# Check for actual errors (not warnings)
-		has_error = any(kw in combined for kw in [
-			'fatal error:', 'error:', 'cannot open', 'permission denied', 
-			'no such file', 'undefined reference', 'undefined symbol',
-			'collect2: error', 'ld: error', 'multiple definition of',
-			'undefined reference to', 'cannot find -l', 'no input files'
-		])
+	# Comprehensive warning detection - check for various warning formats
+	has_warning = any(kw in combined for kw in [
+		'warning:', 'warning ', 'warning:', 'warning[', 'warning(',
+		'[-w', '[-warn', 'unused', 'implicit', 'deprecated',
+		'note:', 'note ', 'suggest', 'maybe-uninitialized',
+		'comparison', 'sign-compare', 'uninitialized', 'format='
+	])
 	
-		# CRITICAL: Warnings should NEVER stop the build
-		# If there are ANY warnings, always continue regardless of return code
-		if has_warning:
-			# Warnings are OK - always continue (even if returncode != 0)
+	# Check for actual errors (not warnings)
+	has_error = any(kw in combined for kw in [
+		'fatal error:', 'error:', 'cannot open', 'permission denied', 
+		'no such file', 'undefined reference', 'undefined symbol',
+		'collect2: error', 'ld: error', 'multiple definition of',
+		'undefined reference to', 'cannot find -l', 'no input files'
+	])
+	
+	# CRITICAL: Warnings should NEVER stop the build
+	# If there are ANY warnings, always continue regardless of return code
+	if has_warning:
+		# Warnings are OK - always continue (even if returncode != 0)
+		pass
+	elif result.returncode != 0:
+		# No warnings but non-zero return code
+		if has_error:
+			# Real error with no warnings - fail
+			sys.exit(1)
+		else:
+			# Unknown non-zero exit but no clear error - be safe and continue
+			# (build.py should handle this, but just in case)
 			pass
-		elif result.returncode != 0:
-			# No warnings but non-zero return code
-			if has_error:
-				# Real error with no warnings - fail
-				sys.exit(1)
-			else:
-				# Unknown non-zero exit but no clear error - be safe and continue
-				# (build.py should handle this, but just in case)
-				pass
-		# else: returncode == 0, which is success - continue normally
-
-		kernel = 'minikraft/build/minikraft.img'
-	else:
-		# Use custom minikraft executable
-		kernel = custom_minikraft_path
+	# else: returncode == 0, which is success - continue normally
+	kernel = os.path.abspath('minikraft/build/minikraft.img')
 	
-	# Verify kernel file exists before proceeding
+	# Verify kernel image exists and is valid before proceeding
 	if not os.path.exists(kernel):
-		print(f"ERROR: Kernel image not found: {kernel}")
-		print(f"       Make sure minikraft was built successfully.")
-		if use_minikraft and custom_minikraft_path is None:
-			print(f"       Expected location: minikraft/build/minikraft.img")
+		print(f"ERROR: Kernel image not found at {kernel}", file=sys.stderr)
+		print("Build may have failed silently. Check build output above.", file=sys.stderr)
 		sys.exit(1)
+	
+	kernel_size = os.path.getsize(kernel)
+	if kernel_size == 0:
+		print(f"ERROR: Kernel image is empty (0 bytes) at {kernel}", file=sys.stderr)
+		print("Build may have failed. Check build output above.", file=sys.stderr)
+		sys.exit(1)
+	if kernel_size < 1024:
+		print(f"WARNING: Kernel image is suspiciously small ({kernel_size} bytes) at {kernel}", file=sys.stderr)
+		print("This might indicate a build problem, but continuing anyway...", file=sys.stderr)
 	
 	# Minikraft echo server listens on port 8080
 	guest_port = 8080
@@ -1433,6 +1418,11 @@ if use_tap:
 				qemu_cmd_base.insert(kernel_idx, '-bios')
 				qemu_cmd_base.insert(kernel_idx + 1, bios_path)
 				break
+		# Ensure QEMU boots from kernel, not network
+		# Add -boot order=n to disable network boot and boot from kernel
+		if '-boot' not in qemu_cmd_base:
+			qemu_cmd_base.insert(1, '-boot')
+			qemu_cmd_base.insert(2, 'order=n')
 	else:
 		qemu_cmd_base.extend([
 			'-initrd', '/tmp/root.cpio.gz',
@@ -1598,9 +1588,34 @@ if use_tap:
 		pass
 
 cmd = (['sudo'] + qemu_cmd_base) if use_sudo else qemu_cmd_base
+
+# Check if we have a test script - if so, we'll configure serial to file later
+# Don't add chardev/mux setup now if we have a test script
+# Test script is detected by looking for @ prefix after --run
+has_test_script = False
+if '--run' in sys.argv:
+	run_idx = sys.argv.index('--run')
+	for i in range(run_idx + 1, len(sys.argv)):
+		if sys.argv[i].startswith('@'):
+			has_test_script = True
+			break
+
 if '--nographic' in sys.argv:
 	# Use nographic mode - output goes to terminal
-	cmd.append('-nographic')
+	# For minikraft, configure serial console properly
+	# BUT: if we have a test script, we'll configure file logging later, so skip mux setup
+	if use_minikraft and not has_test_script:
+		cmd.extend([
+			'-nographic',
+			'-chardev', 'stdio,id=serial0,mux=on,signal=off',
+			'-serial', 'chardev:serial0',
+			'-monitor', 'chardev:serial0',
+		])
+	elif use_minikraft and has_test_script:
+		# For test scripts, we'll add file logging later, just add -nographic
+		cmd.append('-nographic')
+	else:
+		cmd.append('-nographic')
 elif '-append' in cmd:
 	# Check if using serial console (Linux kernels)
 	append_idx = cmd.index('-append')
@@ -1853,82 +1868,6 @@ def build_unikraft(app_path=None, target='qemu/x86_64', app_name=None, package_n
 	
 	return None
 
-def cleanup_kraft_network(kraft_path):
-	"""Clean up leftover kraft processes and network interfaces"""
-	try:
-		# First, try to stop any running kraft instances using kraft command (if it works)
-		try:
-			ps_check = subprocess.run([kraft_path, 'ps'], capture_output=True, text=True, check=False, timeout=5)
-			if ps_check.returncode == 0 and ps_check.stdout.strip():
-				# There are running instances, try to remove them
-				subprocess.run([kraft_path, 'rm', '-a'], capture_output=True, text=True, check=False, timeout=10)
-		except (subprocess.TimeoutExpired, FileNotFoundError):
-			pass
-		
-		# Kill any running kraft and qemu processes that might be holding locks
-		# Use multiple methods to ensure we get all processes
-		try:
-			# Method 1: Kill kraft run processes
-			subprocess.run(['sudo', 'pkill', '-9', '-f', 'kraft run'], 
-			             capture_output=True, text=True, check=False, timeout=2)
-			# Method 2: Kill qemu processes with kraftkit paths
-			subprocess.run(['sudo', 'pkill', '-9', '-f', 'qemu.*kraftkit'], 
-			             capture_output=True, text=True, check=False, timeout=2)
-			subprocess.run(['sudo', 'pkill', '-9', '-f', '.local/share/kraftkit'], 
-			             capture_output=True, text=True, check=False, timeout=2)
-		except (subprocess.TimeoutExpired, FileNotFoundError):
-			pass
-		
-		# Fallback: Use ps to find and kill processes
-		try:
-			ps_output = subprocess.run(['ps', 'aux'], capture_output=True, text=True, check=False, timeout=5)
-			if ps_output.returncode == 0:
-				for line in ps_output.stdout.split('\n'):
-					# Look for kraft run processes and qemu processes with kraftkit paths
-					if ('kraft run' in line and 'python' not in line and 'grep' not in line) or \
-					   ('qemu-system-x86_64' in line and ('.local/share/kraftkit' in line or 'kraftkit' in line)):
-						# Extract PID
-						parts = line.split()
-						if len(parts) > 1:
-							try:
-								pid = int(parts[1])
-								# Try to kill the process
-								subprocess.run(['sudo', 'kill', '-9', str(pid)], 
-								             capture_output=True, text=True, check=False, timeout=1)
-							except (ValueError, IndexError, subprocess.TimeoutExpired):
-								pass
-		except (subprocess.TimeoutExpired, Exception):
-			pass
-		
-		# Small delay to let processes clean up
-		time.sleep(1.5)
-		
-		# Remove kraft0 network if it exists (this will clean up interfaces)
-		net_check = subprocess.run([kraft_path, 'net', 'list', 'kraft0'], 
-		                          capture_output=True, text=True, check=False, timeout=5)
-		if net_check.returncode == 0:
-			# Network exists, try to remove it
-			subprocess.run(['sudo', kraft_path, 'net', 'rm', 'kraft0'], 
-			               capture_output=True, text=True, check=False, timeout=5)
-		
-		# Also try to clean up any leftover TAP interfaces manually
-		# Get list of kraft interfaces
-		ip_output = subprocess.run(['ip', 'link', 'show'], 
-		                          capture_output=True, text=True, check=False, timeout=5)
-		if ip_output.returncode == 0:
-			# Find kraft interfaces (kraft0@if*)
-			kraft_interfaces = re.findall(r'(\d+):\s+(kraft0@if\d+):', ip_output.stdout)
-			for ifnum, ifname in kraft_interfaces:
-				# Try to delete the interface
-				subprocess.run(['sudo', 'ip', 'link', 'delete', ifname], 
-				             capture_output=True, text=True, check=False, timeout=5)
-	except subprocess.TimeoutExpired:
-		# Ignore timeouts during cleanup
-		pass
-	except Exception:
-		# Ignore errors during cleanup
-		pass
-
 def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld', 
                      memory='512M', kvm=True, nographic=False, network=True, detach=False, use_tap=False):
 	"""Run Unikraft application in QEMU"""
@@ -1936,10 +1875,6 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 	if not kraft_path:
 		# print("Error: kraft tool required for Unikraft")
 		return None
-	
-	# Clean up any leftover kraft processes/interfaces before starting
-	# Always clean up, not just for TAP, to avoid database locks
-	cleanup_kraft_network(kraft_path)
 	
 	# Determine package name if needed
 	package_name = None
@@ -1995,7 +1930,7 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 	# If build_unikraft returned a package name (string starting with "unikraft.org/")
 	# use kraft run directly with the package name
 	if isinstance(image_path, str) and image_path.startswith('unikraft.org/'):
-		cmd = [kraft_path, 'run', '--no-prompt', image_path]
+		cmd = [kraft_path, 'run', image_path]
 		
 		if memory:
 			cmd.extend(['--memory', memory])
@@ -2030,20 +1965,8 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 					# print("✓ kraft0 network created")
 					network_configured = True
 			else:
-				# Network exists - but interfaces might be busy, try to recreate
-				# Remove and recreate to ensure clean state
-				subprocess.run(['sudo', kraft_path, 'net', 'rm', 'kraft0'], 
-				             capture_output=True, text=True, check=False)
-				# Small delay to let interfaces clean up
-				time.sleep(0.5)
-				# Recreate the network
-				net_create = subprocess.run(['sudo', kraft_path, 'net', 'create', 'kraft0'], 
-				                           capture_output=True, text=True, check=False)
-				if net_create.returncode == 0:
-					network_configured = True
-				else:
-					# If recreation failed, network might still work
-					network_configured = True
+				# Network exists
+				network_configured = True
 			
 			if network_configured:
 				# Use kraft's network with IP address
@@ -2097,54 +2020,12 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 				stderr_file = subprocess.PIPE
 			
 			# print(f"Running: {' '.join(cmd)}")
-			# Provide input to confirm selection if kraft prompts
-			proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=stdout_file, stderr=stderr_file, env=env)
-			# Send Enter to confirm the selected option
-			try:
-				proc.stdin.write(b'\n')
-				proc.stdin.flush()
-				proc.stdin.close()
-			except:
-				pass
+			proc = subprocess.Popen(cmd, stdout=stdout_file, stderr=stderr_file, env=env)
 			# print(f"Unikraft started in background (PID: {proc.pid})")
-			print(f"Unikraft log files: {unikraft_stdout_log}, {unikraft_stderr_log}")
-			print(f"Note: With --detach, use 'kraft logs <machine_name>' to see unikernel output")
+			# print(f"Logs: {unikraft_stdout_log}, {unikraft_stderr_log}")
 			
 			# Wait for kraft command to complete (--detach starts unikernel and exits)
-			# Use a timeout to avoid hanging indefinitely
-			print("Waiting for kraft run --detach to complete...")
-			try:
-				proc.wait(timeout=30)  # 30 second timeout
-				print(f"kraft run --detach completed with exit code: {proc.returncode}")
-			except subprocess.TimeoutExpired:
-				print("⚠ ERROR: kraft run --detach timed out after 30 seconds!")
-				print("           This usually means kraft is hanging.")
-				print("           Checking logs and killing process...")
-				# Check logs before killing
-				if os.path.exists(unikraft_stdout_log):
-					try:
-						with open(unikraft_stdout_log, 'r') as f:
-							output = f.read()
-							if output:
-								print("kraft stdout so far:")
-								print(output)
-					except:
-						pass
-				if os.path.exists(unikraft_stderr_log):
-					try:
-						with open(unikraft_stderr_log, 'r') as f:
-							errors = f.read()
-							if errors:
-								print("kraft stderr so far:")
-								print(errors)
-					except:
-						pass
-				proc.kill()
-				try:
-					proc.wait(timeout=5)
-				except:
-					pass
-				return None
+			proc.wait()
 			
 			# Check if unikernel is actually running using kraft ps
 			time.sleep(2)  # Give unikernel a moment to start
@@ -2153,23 +2034,23 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 			
 			if proc.returncode != 0:
 				# kraft command failed - read error logs
-				print(f"⚠ ERROR: Unikraft failed to start! Exit code: {proc.returncode}")
+				# print(f"⚠ ERROR: Unikraft failed to start! Exit code: {proc.returncode}")
 				if os.path.exists(unikraft_stderr_log):
 					try:
 						with open(unikraft_stderr_log, 'r') as f:
 							errors = f.read()
-							if errors:
-								print("Unikraft stderr:")
-								print(errors)
+							# if errors:
+								# print("Unikraft stderr:")
+								# print(errors)
 					except:
 						pass
 				if os.path.exists(unikraft_stdout_log):
 					try:
 						with open(unikraft_stdout_log, 'r') as f:
 							output = f.read()
-							if output:
-								print("Unikraft stdout:")
-								print(output)
+							# if output:
+								# print("Unikraft stdout:")
+								# print(output)
 					except:
 						pass
 				return None
@@ -2208,19 +2089,18 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 						
 						# If using helloworld, it's expected to exit immediately
 						if isinstance(image_path, str) and image_path == 'unikraft.org/helloworld':
-							print("⚠ Warning: 'helloworld' package started but exited immediately (this is expected)")
-							print("           It just prints 'Hello from Unikraft!' and exits.")
-							print("           For echo server testing, use: --app-path ./unikraft-echo-server")
-							if output_text:
-								print("Unikraft output:")
-								print(output_text)
+							# print("⚠ Warning: 'helloworld' package started but exited immediately (this is expected)")
+							# print("           It just prints 'Hello from Unikraft!' and exits.")
+							# print("           For echo server testing, use: --app-path ./unikraft-echo-server")
+							# if output_text:
+								# print("Unikraft output:")
+								# print(output_text)
 							return None
 						else:
-							print("⚠ Warning: kraft command succeeded but no unikernels are running")
-							print("           Check logs to see what happened:")
-							if output_text:
-								print("Unikraft output:")
-								print(output_text)
+							# print("⚠ Warning: kraft command succeeded but no unikernels are running")
+							# if output_text:
+								# print("Unikraft output:")
+								# print(output_text)
 							return None
 				else:
 					# print("✓ Unikraft started (checking status...)")
@@ -2251,31 +2131,7 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 		                os.path.isfile(os.path.join(app_path, 'Makefile'))
 		
 		if has_kraftfile:
-			# If detaching, check if binary exists and build if needed
-			if detach:
-				build_dir = os.path.join(app_path, '.unikraft', 'build')
-				import glob
-				possible_binaries = glob.glob(os.path.join(build_dir, '*_qemu-x86_64'))
-				if not possible_binaries:
-					possible_binaries = glob.glob(os.path.join(build_dir, '*qemu-x86_64'))
-				
-				if not possible_binaries or not os.path.isfile(possible_binaries[0]):
-					# Binary doesn't exist, need to build first
-					print("Building Unikraft application...")
-					build_result = build_unikraft(app_path, app_name=app_name, package_name=None)
-					if build_result is None:
-						print("ERROR: Failed to build Unikraft application")
-						return None
-					# Re-check for binary after build
-					possible_binaries = glob.glob(os.path.join(build_dir, '*_qemu-x86_64'))
-					if not possible_binaries:
-						possible_binaries = glob.glob(os.path.join(build_dir, '*qemu-x86_64'))
-					if not possible_binaries:
-						print("ERROR: Build completed but binary not found")
-						return None
-			# Don't use --as flag - it's not a valid runner name
-			# Instead, we'll handle the prompt by sending input to select the Kraftfile option
-			cmd = [kraft_path, 'run', '--plat', 'qemu', '--arch', 'x86_64']
+			cmd = [kraft_path, 'run']
 			
 			if memory:
 				cmd.extend(['--memory', memory])
@@ -2298,172 +2154,35 @@ def run_unikraft_qemu(app_path=None, image_path=None, app_name='helloworld',
 				                          capture_output=True, text=True, check=False)
 				if net_check.returncode != 0:
 					# Network doesn't exist, try to create it with sudo
-					print("Creating kraft0 network for TAP networking...")
+					# print("Creating kraft0 network for TAP networking...")
 					# Try with sudo since network creation may need privileges
 					net_create = subprocess.run(['sudo', kraft_path, 'net', 'create', 'kraft0'], 
 					                           capture_output=True, text=True, check=False)
 					if net_create.returncode != 0:
-						print(f"Warning: Could not create kraft0 network: {net_create.stderr}")
-						print("         Network creation may require sudo privileges")
-						print("         Trying without network specification (kraft will use default networking)")
+						# print(f"Warning: Could not create kraft0 network: {net_create.stderr}")
+						# print("         Trying without network specification (kraft will use default networking)")
 						# Don't add --network flag, let kraft handle it automatically
-						# This will use user-mode networking instead of TAP
 						pass
 					else:
-						print("✓ kraft0 network created")
+						# print("✓ kraft0 network created")
 						# Use kraft's network with IP address
 						# kraft network format: <network>[:ip[/mask][:gw[:dns0[:dns1[:hostname[:domain]]]]]]
 						cmd.extend(['--network', 'kraft0:192.168.100.2/24'])
 				else:
-					# Network exists - verify it's working
-					print("✓ kraft0 network exists")
-					# Use kraft's network with IP address
+					# Network exists, use it
 					cmd.extend(['--network', 'kraft0:192.168.100.2/24'])
 				# print("Note: TAP networking configured for Unikraft")
 				# print("      Network: bridge:br0")
 				# print("      Guest IP: 192.168.100.2")
 			
-			# Handle detach flag for local apps - run QEMU directly instead of using kraft run --detach
-			if detach:
-				# Find the built binary (should already be found/verified above)
-				build_dir = os.path.join(app_path, '.unikraft', 'build')
-				import glob
-				possible_binaries = glob.glob(os.path.join(build_dir, '*_qemu-x86_64'))
-				if not possible_binaries:
-					possible_binaries = glob.glob(os.path.join(build_dir, '*qemu-x86_64'))
-				
-				if not possible_binaries:
-					print(f"ERROR: Could not find built Unikraft binary in {build_dir}")
-					print("       Expected pattern: *_qemu-x86_64 or *qemu-x86_64")
-					return None
-				
-				binary_name = possible_binaries[0]
-				# Check if it's executable
-				if not os.access(binary_name, os.X_OK):
-					# Make it executable
-					os.chmod(binary_name, os.stat(binary_name).st_mode | 0o111)
-				
-				print(f"Using Unikraft binary: {binary_name}")
-				
-				# Build QEMU command to run the binary directly
-				qemu_cmd = [QEMU_BIN, '-kernel', binary_name, '-m', memory]
-				
-				if kvm and os.path.exists('/dev/kvm'):
-					qemu_cmd.extend(['-enable-kvm', '-cpu', 'host'])
-				
-				if nographic:
-					qemu_cmd.append('-nographic')
-				else:
-					qemu_cmd.extend(['-serial', 'stdio'])
-				
-				# Configure networking
-				if network:
-					if use_tap:
-						# TAP networking
-						tap_interface = 'tap0'
-						if '--tap-interface' in sys.argv:
-							tap_idx = sys.argv.index('--tap-interface')
-							if tap_idx + 1 < len(sys.argv):
-								tap_interface = sys.argv[tap_idx + 1]
-						
-						# Ensure TAP interface exists and is up
-						# Check if TAP interface exists
-						tap_check = subprocess.run(['ip', 'link', 'show', tap_interface],
-						                         capture_output=True, text=True, check=False)
-						if tap_check.returncode != 0:
-							print(f"Warning: TAP interface {tap_interface} does not exist")
-							print(f"         You may need to create it manually or use user-mode networking")
-							print(f"         Trying anyway...")
-						
-						qemu_cmd.extend([
-							'-device', 'virtio-net-pci,netdev=mynet0,mac=52:54:00:12:34:56',
-							'-netdev', f'tap,id=mynet0,ifname={tap_interface},script=no,downscript=no'
-						])
-					else:
-						# User-mode networking with UDP port forwarding
-						qemu_cmd.extend([
-							'-device', 'virtio-net-pci,netdev=mynet0',
-							'-netdev', 'user,id=mynet0,hostfwd=udp::8023-:8023'
-						])
-				
-				# Capture output to log files
-				unikraft_stdout_log = '/tmp/unikraft_stdout.log'
-				unikraft_stderr_log = '/tmp/unikraft_stderr.log'
-				try:
-					# Clear old logs
-					if os.path.exists(unikraft_stdout_log):
-						os.remove(unikraft_stdout_log)
-					if os.path.exists(unikraft_stderr_log):
-						os.remove(unikraft_stderr_log)
-					# Open log files
-					stdout_file = open(unikraft_stdout_log, 'w')
-					stderr_file = open(unikraft_stderr_log, 'w')
-				except Exception as e:
-					print(f"Warning: Could not create log files: {e}")
-					stdout_file = subprocess.DEVNULL
-					stderr_file = subprocess.PIPE
-				
-				print(f"Running QEMU: {' '.join(qemu_cmd)}")
-				print(f"Unikraft log files: {unikraft_stdout_log}, {unikraft_stderr_log}")
-				
-				# Start QEMU in background
-				print(f"Starting QEMU with Unikraft binary...")
-				proc = subprocess.Popen(qemu_cmd, stdout=stdout_file, stderr=stderr_file)
-				
-				# Give QEMU a moment to start
-				time.sleep(3)
-				
-				# Check if QEMU is still running
-				if proc.poll() is not None:
-					print(f"ERROR: QEMU exited immediately with code {proc.returncode}")
-					# Read error logs
-					if os.path.exists(unikraft_stderr_log):
-						try:
-							with open(unikraft_stderr_log, 'r') as f:
-								errors = f.read()
-								if errors:
-									print("QEMU stderr:")
-									print(errors)
-						except:
-							pass
-					if os.path.exists(unikraft_stdout_log):
-						try:
-							with open(unikraft_stdout_log, 'r') as f:
-								output = f.read()
-								if output:
-									print("QEMU stdout:")
-									print(output)
-						except:
-							pass
-					return None
-				
-				print(f"✓ Unikraft/QEMU started (PID: {proc.pid})")
-				print(f"  Logs: {unikraft_stdout_log}, {unikraft_stderr_log}")
-				
-				# Show initial output
-				if os.path.exists(unikraft_stdout_log):
-					try:
-						with open(unikraft_stdout_log, 'r') as f:
-							output = f.read()
-							if output.strip():
-								print("\n--- Unikraft initial output ---")
-								print(output, end='')
-								print("--- End Unikraft output ---\n")
-					except:
-						pass
-				
-				# Return process object
-				return proc
-			else:
-				# Not detaching - run in foreground (blocks)
-				# print("=" * 50)
-				# print("Starting Unikraft in QEMU")
-				# print("=" * 50)
-				# print(f"Running: {' '.join(cmd)}")
-				# print("Press Ctrl+A then X to exit QEMU\n")
-				
-				subprocess.check_call(cmd, cwd=app_path)
-				return None
+			# print("=" * 50)
+			# print("Starting Unikraft in QEMU")
+			# print("=" * 50)
+			# print(f"Running: {' '.join(cmd)}")
+			# print("Press Ctrl+A then X to exit QEMU\n")
+			
+			subprocess.check_call(cmd, cwd=app_path)
+			return
 	else:
 		# Manual QEMU command if we have image path
 		if not image_path or not os.path.isfile(image_path):
@@ -2679,130 +2398,14 @@ if '--run' in sys.argv:
 	
 	# If test script provided
 	if test_script:
-		# Handle special case: @test_echo_server.c - create test client for Unikraft
-		if test_script == 'test_echo_server.c' or test_script.endswith('/test_echo_server.c'):
-			if use_unikraft:
-				# For Unikraft, create a test client that sends packets to the echo server
-				test_client_code = r'''#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <errno.h>
-
-int main(int argc, char *argv[]) {
-    const char *server_ip = "192.168.100.2";
-    int server_port = 8023;
-    int num_packets = 10;
-    
-    if (argc >= 2) {
-        server_ip = argv[1];
-    }
-    if (argc >= 3) {
-        server_port = atoi(argv[2]);
-    }
-    if (argc >= 4) {
-        num_packets = atoi(argv[3]);
-    }
-    
-    int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (sockfd < 0) {
-        fprintf(stderr, "Failed to create socket: %s\n", strerror(errno));
-        return 1;
-    }
-    
-    struct sockaddr_in server_addr;
-    memset(&server_addr, 0, sizeof(server_addr));
-    server_addr.sin_family = AF_INET;
-    server_addr.sin_port = htons(server_port);
-    if (inet_aton(server_ip, &server_addr.sin_addr) == 0) {
-        fprintf(stderr, "Invalid IP address: %s\n", server_ip);
-        close(sockfd);
-        return 1;
-    }
-    
-    printf("Sending %d test packets to %s:%d\n", num_packets, server_ip, server_port);
-    
-    int received = 0;
-    for (int i = 0; i < num_packets; i++) {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "TEST_PACKET_%d", i);
-        
-        ssize_t sent = sendto(sockfd, msg, strlen(msg), 0,
-                             (struct sockaddr *)&server_addr, sizeof(server_addr));
-        if (sent < 0) {
-            fprintf(stderr, "Failed to send packet %d: %s\n", i, strerror(errno));
-            continue;
-        }
-        
-        char buffer[1024];
-        struct sockaddr_in from_addr;
-        socklen_t from_len = sizeof(from_addr);
-        
-        fd_set readfds;
-        struct timeval timeout;
-        FD_ZERO(&readfds);
-        FD_SET(sockfd, &readfds);
-        timeout.tv_sec = 2;
-        timeout.tv_usec = 0;
-        
-        if (select(sockfd + 1, &readfds, NULL, NULL, &timeout) > 0) {
-            ssize_t recv_len = recvfrom(sockfd, buffer, sizeof(buffer) - 1, 0,
-                                       (struct sockaddr *)&from_addr, &from_len);
-            if (recv_len > 0) {
-                buffer[recv_len] = '\0';
-                if (strcmp(buffer, msg) == 0) {
-                    printf("Packet %d: Sent and received %zd bytes\n", i, recv_len);
-                    received++;
-                } else {
-                    printf("Packet %d: Mismatch (sent: %s, received: %s)\n", i, msg, buffer);
-                }
-            }
-        } else {
-            printf("Packet %d: Timeout waiting for echo\n", i);
-        }
-        
-        usleep(100000); // 100ms delay between packets
-    }
-    
-    close(sockfd);
-    printf("\nTest complete: %d/%d packets received\n", received, num_packets);
-    return (received == num_packets) ? 0 : 1;
-}
-'''
-				test_script = '/tmp/test_echo_client.c'
-				try:
-					with open(test_script, 'wb') as f:
-						f.write(test_client_code.encode('utf-8'))
-				except Exception as e:
-					# print(f"Error: Could not write {test_script}: {e}")
-					sys.exit(1)
-			else:
-				# For Linux/minikraft, use the actual test_echo_server.c file from repo
-				# Don't use embedded server code - use the client test file
-				original_test_script = test_script  # This is 'test_echo_server.c' from @test_echo_server.c
-				if not os.path.isabs(original_test_script):
-					# If relative path, resolve relative to current working directory
-					test_script = os.path.abspath(original_test_script)
-				else:
-					test_script = original_test_script
-				
-				# Verify the test file exists
-				if not os.path.isfile(test_script):
-					print(f"ERROR: Test script not found: {test_script}")
-					print(f"       Looking for: {original_test_script}")
-					sys.exit(1)
-		else:
-			# Resolve test script path
-			if not os.path.isabs(test_script):
-				# If relative path, resolve relative to current working directory
-				test_script = os.path.abspath(test_script)
-			
-			if not os.path.isfile(test_script):
-				# print(f"Error: Test script not found: {test_script}")
-				sys.exit(1)
+		# Resolve test script path
+		if not os.path.isabs(test_script):
+			# If relative path, resolve relative to current working directory
+			test_script = os.path.abspath(test_script)
+		
+		if not os.path.isfile(test_script):
+			# print(f"Error: Test script not found: {test_script}")
+			sys.exit(1)
 		
 		# If using Unikraft, QEMU is already running in background
 		# Just run the test script
@@ -2823,8 +2426,8 @@ int main(int argc, char *argv[]) {
 				# Compile the C file
 				test_executable = test_script[:-2]  # Remove .c extension
 				if not os.path.isfile(test_executable) or os.path.getmtime(test_script) > os.path.getmtime(test_executable):
-					print(f"Compiling {test_script}...")
-					compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra', '-Ofast', '-flto', '-march=native', '-fno-plt']
+					# print(f"Compiling {test_script}...")
+					compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra', '-Ofast', '-fno-plt']
 					try:
 						result = subprocess.run(compile_cmd, capture_output=True, text=True, check=False)
 						# Check if compilation failed (not just warnings)
@@ -2834,109 +2437,26 @@ int main(int argc, char *argv[]) {
 							has_error = any(kw in combined for kw in ['error:', 'fatal error:', 'undefined reference', 'cannot find'])
 							has_warning = any(kw in combined for kw in ['warning:', 'warning '])
 							
-							# Print compilation output for debugging
-							if result.stdout:
-								print(result.stdout)
-							if result.stderr:
-								print(result.stderr, file=sys.stderr)
-							
 							# Only fail on actual errors, not warnings
 							if has_error and not has_warning:
 								# Real error - fail
-								print(f"Error: Failed to compile {test_script}")
+								# print(f"Error: Failed to compile {test_script}")
 								compilation_failed = True
 							elif has_warning:
 								# Warnings are OK - continue
-								print(f"Compiled with warnings (continuing): {test_executable}")
+								# print(f"Compiled with warnings (continuing): {test_executable}")
+								pass
 							else:
 								# Unknown non-zero exit - be safe and continue
-								print(f"Compilation returned non-zero but no clear error (continuing): {test_executable}")
-						else:
-							print(f"Compiled successfully: {test_executable}")
+								# print(f"Compilation returned non-zero but no clear error (continuing): {test_executable}")
+								pass
+						# else:
+							# print(f"Compiled successfully: {test_executable}")
 					except Exception as e:
-						print(f"Error during compilation: {e}")
+						# print(f"Error during compilation: {e}")
 						compilation_failed = True
-				else:
-					print(f"Using existing compiled binary: {test_executable}")
 				# else:
 					# print(f"Using existing compiled binary: {test_executable}")
-			
-			# Verify test script exists
-			if not os.path.isfile(test_script):
-				print(f"Error: Test script not found: {test_script}")
-				sys.exit(1)
-			
-			# Wait for Unikraft to start and show initial output
-			if not compilation_failed:
-				# Verify Unikraft is running and get machine name
-				kraft_path = shutil.which('kraft')
-				unikraft_running = False
-				unikernel_name = None
-				
-				if kraft_path:
-					for i in range(10):  # Check for up to 10 seconds
-						ps_result = subprocess.run([kraft_path, 'ps'], 
-						                         capture_output=True, text=True, check=False)
-						if ps_result.returncode == 0 and ps_result.stdout:
-							lines = ps_result.stdout.strip().split('\n')
-							if len(lines) > 1:  # Has at least one running unikernel
-								# Get the name of the first running unikernel
-								parts = lines[1].split()
-								if parts:
-									unikernel_name = parts[0]
-									unikraft_running = True
-									print(f"Found running Unikraft unikernel: {unikernel_name}")
-									break
-						time.sleep(1)
-				
-				if not unikraft_running:
-					print("Warning: Unikraft unikernel does not appear to be running")
-					print("         Check with: kraft ps")
-					print("         Continuing anyway...")
-				else:
-					# Wait a bit more for Unikraft to fully initialize
-					time.sleep(3)
-					
-					# Get Unikraft output using kraft logs
-					if kraft_path and unikernel_name:
-						try:
-							print(f"\n--- Unikraft output (kraft logs {unikernel_name}) ---")
-							logs_result = subprocess.run([kraft_path, 'logs', unikernel_name],
-							                           capture_output=True, text=True, check=False, timeout=5)
-							if logs_result.returncode == 0:
-								if logs_result.stdout:
-									print(logs_result.stdout, end='')
-								if logs_result.stderr:
-									print(logs_result.stderr, end='', file=sys.stderr)
-							else:
-								print(f"Could not get logs (exit code {logs_result.returncode})")
-							print("--- End Unikraft output ---\n")
-						except Exception as e:
-							print(f"Error getting Unikraft logs: {e}")
-					
-					# Also try reading from log file (in case kraft wrote there)
-					unikraft_stdout_log = '/tmp/unikraft_stdout.log'
-					unikraft_stderr_log = '/tmp/unikraft_stderr.log'
-					if os.path.exists(unikraft_stdout_log):
-						try:
-							with open(unikraft_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
-								output = f.read()
-								if output.strip():
-									print("\n--- Kraft command output (from log file) ---")
-									print(output, end='')
-									print("--- End Kraft command output ---\n")
-						except:
-							pass
-					if os.path.exists(unikraft_stderr_log):
-						try:
-							with open(unikraft_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
-								output = f.read()
-								if output.strip():
-									print("\n--- Kraft command errors (from log file) ---")
-									print(output, end='', file=sys.stderr)
-									print("--- End Kraft command errors ---\n")
-						except:
-							pass
 			
 			# Run the test script
 			if not compilation_failed:  # Only run if compilation succeeded (or not needed)
@@ -2953,50 +2473,41 @@ int main(int argc, char *argv[]) {
 						os.chmod(test_script, os.stat(test_script).st_mode | 0o111)
 						test_cmd = [test_script] + test_script_args
 					
-					# Print test command for debugging
-					print(f"\nRunning test: {' '.join(test_cmd)}")
-					print("=" * 60)
-					
 					result = subprocess.run(test_cmd, check=False)
 					exit_code = result.returncode
-					
-					print("=" * 60)
-					print(f"Test completed with exit code: {exit_code}\n")
-					
-					# Show Unikraft output after test from log files
-					unikraft_stdout_log = '/tmp/unikraft_stdout.log'
-					unikraft_stderr_log = '/tmp/unikraft_stderr.log'
-					
-					print(f"\n--- Unikraft output after test ---")
-					if os.path.exists(unikraft_stdout_log):
-						try:
-							with open(unikraft_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
-								output = f.read()
-								if output.strip():
-									print(output, end='')
-						except Exception as e:
-							print(f"Error reading stdout log: {e}")
-					if os.path.exists(unikraft_stderr_log):
-						try:
-							with open(unikraft_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
-								errors = f.read()
-								if errors.strip():
-									print(errors, end='', file=sys.stderr)
-						except Exception as e:
-							print(f"Error reading stderr log: {e}")
-					print("--- End Unikraft output ---\n")
-					
-					print(f"Log files location:")
-					print(f"  stdout: {unikraft_stdout_log}")
-					print(f"  stderr: {unikraft_stderr_log}\n")
 				except Exception as e:
 					# print(f"Error running test script: {e}")
 					exit_code = 1
 			
-			# Cleanup: terminate QEMU process running Unikraft
-			# print("\nCleaning up Unikraft/QEMU...")
+			# Cleanup: terminate Unikraft unikernel
+			# print("\nCleaning up Unikraft unikernel...")
 			try:
-				# Try to read PID from file (stored when QEMU was started)
+				# Use kraft ps to find running unikernels
+				kraft_path = shutil.which('kraft')
+				if kraft_path:
+					ps_result = subprocess.run([kraft_path, 'ps'], 
+					                          capture_output=True, text=True, check=False)
+					if ps_result.returncode == 0 and ps_result.stdout:
+						# Parse output to find running unikernels
+						lines = ps_result.stdout.strip().split('\n')
+						if len(lines) > 1:  # Header + at least one instance
+							for line in lines[1:]:  # Skip header
+								if line.strip():
+									# Extract name (first column)
+									parts = line.split()
+									if parts:
+										unikernel_name = parts[0]
+										# Remove the unikernel
+										remove_result = subprocess.run([kraft_path, 'remove', unikernel_name], 
+										                              capture_output=True, text=True, check=False)
+										# if remove_result.returncode == 0:
+											# print(f"  Removed Unikraft unikernel: {unikernel_name}")
+										# else:
+											# print(f"  Could not remove {unikernel_name}: {remove_result.stderr}")
+					# else:
+						# print("  No running Unikraft unikernels found")
+				
+				# Also try to read PID from file (for old-style cleanup)
 				unikraft_pid_file = '/tmp/mklinux_unikraft.pid'
 				if os.path.exists(unikraft_pid_file):
 					try:
@@ -3004,15 +2515,7 @@ int main(int argc, char *argv[]) {
 							pid = int(f.read().strip())
 						try:
 							os.kill(pid, signal.SIGTERM)
-							# Wait a bit for graceful shutdown
-							time.sleep(1)
-							# If still running, force kill
-							try:
-								os.kill(pid, 0)  # Check if still exists
-								os.kill(pid, signal.SIGKILL)
-							except ProcessLookupError:
-								pass  # Already terminated
-							# print(f"  Terminated QEMU process (PID: {pid})")
+							# print(f"  Terminated kraft process (PID: {pid})")
 						except ProcessLookupError:
 							pass
 						except:
@@ -3020,16 +2523,8 @@ int main(int argc, char *argv[]) {
 						os.remove(unikraft_pid_file)
 					except:
 						pass
-				
-				# Also try to kill any QEMU processes running the Unikraft binary
-				# This is a fallback in case PID file wasn't created
-				try:
-					subprocess.run(['pkill', '-f', 'unikraft-echo-server_qemu-x86_64'],
-					             capture_output=True, check=False)
-				except:
-					pass
 			except Exception as e:
-				# print(f"  Note: Could not clean up Unikraft/QEMU: {e}")
+				# print(f"  Note: Could not clean up Unikraft: {e}")
 				pass
 			sys.exit(exit_code)
 		
@@ -3063,12 +2558,29 @@ int main(int argc, char *argv[]) {
 		# print()
 		
 		# For minikraft with -nographic, we need to explicitly configure serial console
-		# Remove any existing serial configuration
-		if '-serial' in cmd:
+		# Remove any existing serial configuration (including chardev and monitor that use serial0)
+		# Remove in reverse order to avoid index shifting issues
+		while '-serial' in cmd:
 			serial_idx = cmd.index('-serial')
 			if serial_idx + 1 < len(cmd):
 				cmd.pop(serial_idx)  # Remove '-serial'
 				cmd.pop(serial_idx)  # Remove the argument
+		# Remove chardev that defines serial0
+		while '-chardev' in cmd:
+			chardev_idx = cmd.index('-chardev')
+			if chardev_idx + 1 < len(cmd) and 'serial0' in cmd[chardev_idx + 1]:
+				cmd.pop(chardev_idx)  # Remove '-chardev'
+				cmd.pop(chardev_idx)  # Remove the argument
+			else:
+				break  # Only remove chardev entries for serial0
+		# Remove monitor that uses serial0
+		while '-monitor' in cmd:
+			monitor_idx = cmd.index('-monitor')
+			if monitor_idx + 1 < len(cmd) and 'serial0' in cmd[monitor_idx + 1]:
+				cmd.pop(monitor_idx)  # Remove '-monitor'
+				cmd.pop(monitor_idx)  # Remove the argument
+			else:
+				break  # Only remove monitor entries for serial0
 		
 		# Configure serial console to write to a file
 		# Since QEMU runs with sudo, we need to create the file with sudo first
@@ -3117,16 +2629,11 @@ int main(int argc, char *argv[]) {
 		stderr_file = open(qemu_stderr_log, 'w')
 		
 		# Print the actual command being run for debugging
-		verbose = '--verbose' in sys.argv
-		if verbose:
-			print(f"DEBUG: Starting QEMU with command:")
-			print(f"  {' '.join(cmd)}")
-			print(f"DEBUG: Log files: stdout={qemu_stdout_log}, stderr={qemu_stderr_log}")
-			if use_minikraft:
-				print(f"DEBUG: Kernel path: {kernel}")
-				if not os.path.exists(kernel):
-					print(f"ERROR: Kernel image not found: {kernel}")
-					sys.exit(1)
+		print(f"DEBUG: Starting QEMU with command:")
+		print(f"  {' '.join(cmd)}")
+		print(f"DEBUG: Log files: stdout={qemu_stdout_log}, stderr={qemu_stderr_log}")
+		print(f"DEBUG: Kernel path: {kernel}")
+		print(f"DEBUG: Kernel exists: {os.path.exists(kernel)}")
 		
 		# Check if sudo is needed and if passwordless sudo is configured
 		if use_sudo and 'sudo' in cmd[0]:
@@ -3149,13 +2656,28 @@ int main(int argc, char *argv[]) {
 		
 		try:
 			# For minikraft, stdout goes to chardev file, so pass None
+			# Make sure QEMU doesn't exit immediately - add -no-shutdown to keep it running
+			if '-no-shutdown' not in cmd:
+				cmd.append('-no-shutdown')
 			proc = subprocess.Popen(cmd, stdout=stdout_file, stderr=stderr_file)
+			# Give QEMU a moment to start
+			time.sleep(0.5)
+			# Check if process is still running
+			if proc.poll() is not None:
+				# QEMU exited immediately - read stderr to see why
+				stderr_file.flush()
+				if os.path.exists(qemu_stderr_log):
+					with open(qemu_stderr_log, 'r') as f:
+						error_output = f.read()
+						if error_output:
+							print(f"ERROR: QEMU exited immediately. Error output:")
+							print(error_output)
+				sys.exit(1)
 		except Exception as e:
 			if stdout_file:
 				stdout_file.close()
 			stderr_file.close()
-			print(f"ERROR: Failed to start QEMU: {e}")
-			print(f"Command: {' '.join(cmd)}")
+			# print(f"ERROR: Failed to start QEMU: {e}")
 			sys.exit(1)
 		
 		# Immediately set up ARP table for TAP networking (MAC is hardcoded in QEMU command)
@@ -3281,42 +2803,30 @@ int main(int argc, char *argv[]) {
 			try:
 				with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
 					stdout_output = f.read()
-			except Exception as e:
-				if verbose:
-					print(f"DEBUG: Could not read stdout log {qemu_stdout_log}: {e}")
-			try:
 				with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 					stderr_output = f.read()
-			except Exception as e:
-				if verbose:
-					print(f"DEBUG: Could not read stderr log {qemu_stderr_log}: {e}")
-			
-			print("ERROR: QEMU exited immediately!")
-			print(f"Exit code: {proc.returncode}")
-			if stdout_output:
-				print("QEMU stdout (console) output:")
-				print(stdout_output)
-			if stderr_output:
-				print("QEMU stderr output:")
-				print(stderr_output)
-			if not stdout_output and not stderr_output:
-				print("No output captured in log files.")
-			print("\nTroubleshooting:")
-			if use_minikraft:
-				print(f"1. Check if minikraft image exists: {kernel}")
-				if not os.path.exists(kernel):
-					print(f"   ERROR: Kernel image not found at {kernel}")
-				else:
-					print(f"   Kernel image exists: {os.path.getsize(kernel)} bytes")
-			else:
-				print("1. Check if kernel and initrd exist")
-			print("2. Verify sudo permissions (passwordless sudo may be required)")
-			if use_tap:
-				print(f"3. Check TAP interface permissions: ls -l /dev/net/tun")
-				print(f"4. Verify TAP interface exists: ip link show {tap_interface}")
-				print(f"5. Try: sudo chmod 666 /dev/net/tun (if using /dev/net/tun)")
-			print(f"6. Try running QEMU manually:")
-			print(f"   {' '.join(cmd)}")
+			except:
+				pass
+			# print("Error: QEMU exited immediately!")
+			# if stdout_output:
+				# print("QEMU stdout (console) output:")
+				# print(stdout_output)
+			# if stderr_output:
+				# print("QEMU stderr output:")
+				# print(stderr_output)
+			# if not stdout_output and not stderr_output:
+				# print("No output captured. Exit code:", proc.returncode)
+			# print("\nTroubleshooting:")
+			# if use_minikraft:
+				# print("1. Check if minikraft image exists: minikraft/build/minikraft.img")
+			# else:
+				# print("1. Check if kernel and initrd exist")
+			# print("2. Verify sudo permissions (passwordless sudo may be required)")
+			# if use_tap:
+				# print(f"3. Check TAP interface permissions: ls -l /dev/net/tun")
+				# print(f"4. Verify TAP interface exists: ip link show {tap_interface}")
+				# print(f"5. Try: sudo chmod 666 /dev/net/tun (if using /dev/net/tun)")
+			# print("6. Try running QEMU manually: " + ' '.join(cmd))
 			sys.exit(1)
 		
 		# Wait for QEMU to boot (give it a few seconds)
@@ -3329,25 +2839,18 @@ int main(int argc, char *argv[]) {
 		
 		# Check if QEMU is actually running
 		if proc.poll() is not None:
-			print(f"ERROR: QEMU process exited! Exit code: {proc.returncode}")
+			# print(f"⚠ ERROR: QEMU process exited! Exit code: {proc.returncode}")
 			# Read error logs
 			try:
-				if stdout_file:
-					stdout_file.flush()
+				stdout_file.flush()
 				stderr_file.flush()
 				with open(qemu_stderr_log, 'r', encoding='utf-8', errors='replace') as f:
 					errors = f.read()
-				if errors:
-					print("QEMU stderr:")
-					print(errors)
-				with open(qemu_stdout_log, 'r', encoding='utf-8', errors='replace') as f:
-					stdout_errors = f.read()
-				if stdout_errors:
-					print("QEMU stdout:")
-					print(stdout_errors)
-			except Exception as e:
-				if verbose:
-					print(f"DEBUG: Could not read error logs: {e}")
+				# if errors:
+					# print("QEMU stderr:")
+					# print(errors)
+			except:
+				pass
 			sys.exit(1)
 		
 		# Check TAP carrier status after QEMU starts (for TAP networking)
@@ -4037,17 +3540,11 @@ int main(int argc, char *argv[]) {
 		# Check if test script is a C file - compile it if needed
 		test_executable = test_script
 		if test_script.endswith('.c'):
-			# Verify source file exists
-			if not os.path.isfile(test_script):
-				print(f"ERROR: Test script source file not found: {test_script}")
-				cleanup_qemu()
-				sys.exit(1)
-			
 			# Compile the C file
 			test_executable = test_script[:-2]  # Remove .c extension
 			if not os.path.isfile(test_executable) or os.path.getmtime(test_script) > os.path.getmtime(test_executable):
-				print(f"Compiling {test_script} to {test_executable}...")
-				compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra', '-Ofast', '-flto', '-march=native', '-fno-plt']
+				# print(f"Compiling {test_script}...")
+				compile_cmd = ['gcc', '-o', test_executable, test_script, '-Wall', '-Wextra', '-Ofast', '-fno-plt']
 				try:
 					result = subprocess.run(compile_cmd, capture_output=True, text=True, check=False)
 					# Check if compilation failed (not just warnings)
@@ -4060,40 +3557,36 @@ int main(int argc, char *argv[]) {
 						# Only fail on actual errors, not warnings
 						if has_error and not has_warning:
 							# Real error - fail
-							print(f"ERROR: Failed to compile {test_script}")
+							# print(f"Error: Failed to compile {test_script}")
 							if result.stderr:
-								print(result.stderr, file=sys.stderr, end='')
+								# print(result.stderr, file=sys.stderr, end='')
+								pass
 							if result.stdout:
-								print(result.stdout, file=sys.stdout, end='')
+								# print(result.stdout, file=sys.stdout, end='')
+								pass
 							cleanup_qemu()
 							sys.exit(1)
 						elif has_warning:
 							# Warnings are OK - continue
-							print(f"Compiled with warnings (continuing): {test_executable}")
-							if result.stderr:
-								print(result.stderr, file=sys.stderr, end='')
+							# print(f"Compiled with warnings (continuing): {test_executable}")
+							pass
 						else:
 							# Unknown non-zero exit - be safe and continue
-							print(f"Compilation returned non-zero but no clear error (continuing): {test_executable}")
-							if result.stderr:
-								print(result.stderr, file=sys.stderr, end='')
-					else:
-						print(f"Compiled successfully: {test_executable}")
+							# print(f"Compilation returned non-zero but no clear error (continuing): {test_executable}")
+							pass
+					# else:
+						# print(f"Compiled successfully: {test_executable}")
 				except Exception as e:
-					print(f"ERROR: Exception during compilation: {e}")
+					# print(f"Error: Exception during compilation: {e}")
 					cleanup_qemu()
 					sys.exit(1)
-			else:
-				print(f"Using existing compiled binary: {test_executable}")
+			# else:
+				# print(f"Using existing compiled binary: {test_executable}")
 		
 		# Determine how to run the test
 		if test_script.endswith('.c'):
-			# Run compiled C binary with verbose flag to see what's happening
-			# Add --verbose if not already present
-			if '--verbose' not in test_script_args and '-v' not in test_script_args:
-				test_cmd = [test_executable, test_host, test_port, '--verbose'] + test_script_args
-			else:
-				test_cmd = [test_executable, test_host, test_port] + test_script_args
+			# Run compiled C binary
+			test_cmd = [test_executable, test_host, test_port] + test_script_args
 		else:
 			# Run Python script
 			test_cmd = ['python3', test_script, test_host, test_port] + test_script_args
@@ -4140,12 +3633,6 @@ int main(int argc, char *argv[]) {
 				pass
 				# print(f"  Note: Could not send test packet: {e}")
 			# print()
-		
-		# Add a small delay before running the actual test to ensure network is stable
-		# This helps prevent the first packet from being lost
-		if use_minikraft:
-			print("Waiting for network to stabilize before running test...")
-			time.sleep(2)  # Give network stack time to process any pending packets
 		
 		# Print instructions for checking QEMU forwarding
 		# if use_tap and use_minikraft:
@@ -4249,302 +3736,7 @@ int main(int argc, char *argv[]) {
 			# print("="*70 + "\n")
 		
 		try:
-			# Verify test executable exists and is executable
-			if test_script.endswith('.c'):
-				if not os.path.isfile(test_executable):
-					print(f"ERROR: Test executable not found: {test_executable}")
-					print(f"       Source file: {test_script}")
-					print(f"       Try compiling manually: gcc -o {test_executable} {test_script}")
-					cleanup_qemu()
-					sys.exit(1)
-				
-				# Check if executable is actually executable
-				if not os.access(test_executable, os.X_OK):
-					print(f"ERROR: Test executable is not executable: {test_executable}")
-					print(f"       Try: chmod +x {test_executable}")
-					cleanup_qemu()
-					sys.exit(1)
-				
-				print(f"Using test executable: {test_executable}")
-				
-				# Quick test: try to run with --help to see if it works
-				try:
-					help_result = subprocess.run([test_executable, '--help'], 
-					                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-					                            text=True, timeout=2)
-					if help_result.returncode == 0 or 'Usage:' in help_result.stdout or 'Usage:' in help_result.stderr:
-						print(f"Test executable appears to be working (--help test passed)")
-				except:
-					# If --help doesn't work, that's OK - not all programs support it
-					pass
-			
-			# Run test and capture output to both terminal and log file
-			print(f"\n{'='*70}")
-			print(f"Running test: {' '.join(test_cmd)}")
-			print(f"{'='*70}\n")
-			sys.stdout.flush()
-			
-			# Create log file for test output
-			test_log_file = '/tmp/test_echo_server.log'
-			try:
-				# Clear old log file
-				if os.path.exists(test_log_file):
-					os.remove(test_log_file)
-			except:
-				pass
-			
-			# First, try a simple test to see if the executable works at all
-			if test_script.endswith('.c'):
-				print("Testing if executable works...")
-				try:
-					# Test with --help
-					test_result_simple = subprocess.run([test_executable, '--help'], 
-					                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-					                                  text=True, timeout=2)
-					if test_result_simple.stdout or test_result_simple.stderr:
-						print(f"Executable --help output: stdout={len(test_result_simple.stdout)} bytes, stderr={len(test_result_simple.stderr)} bytes")
-						if test_result_simple.stdout:
-							print(f"Stdout: {test_result_simple.stdout[:300]}")
-						if test_result_simple.stderr:
-							print(f"Stderr: {test_result_simple.stderr[:300]}")
-					
-					# Also test with no arguments (should show usage or error)
-					test_result_noargs = subprocess.run([test_executable], 
-					                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-					                                   text=True, timeout=2)
-					print(f"Executable (no args) exit code: {test_result_noargs.returncode}")
-					if test_result_noargs.stdout or test_result_noargs.stderr:
-						print(f"  stdout={len(test_result_noargs.stdout)} bytes, stderr={len(test_result_noargs.stderr)} bytes")
-						if test_result_noargs.stdout:
-							print(f"  stdout: {test_result_noargs.stdout[:200]}")
-						if test_result_noargs.stderr:
-							print(f"  stderr: {test_result_noargs.stderr[:200]}")
-				except Exception as e:
-					print(f"Warning: Could not test executable: {e}")
-			
-			# Run test and capture output while also showing it in terminal
-			# Use Popen with real-time reading to avoid pipe buffer overflow (EAGAIN errors)
-			with open(test_log_file, 'w') as log_file:
-				try:
-					# Run the test and capture all output (unbuffered)
-					print("Executing test command...")
-					print(f"Full command: {' '.join(test_cmd)}")
-					
-					# Use Popen to read output in real-time and avoid pipe buffer overflow
-					import threading
-					import queue
-					
-					proc = subprocess.Popen(test_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-					                       text=True, bufsize=1)  # Line buffered
-					
-					# Queues to collect output from threads
-					stdout_queue = queue.Queue()
-					stderr_queue = queue.Queue()
-					
-					def read_stdout():
-						"""Read stdout in a separate thread"""
-						try:
-							for line in proc.stdout:
-								stdout_queue.put(line)
-						except Exception as e:
-							stdout_queue.put(f"ERROR reading stdout: {e}\n")
-						finally:
-							stdout_queue.put(None)  # Sentinel to signal end
-					
-					def read_stderr():
-						"""Read stderr in a separate thread"""
-						try:
-							for line in proc.stderr:
-								stderr_queue.put(line)
-						except Exception as e:
-							stderr_queue.put(f"ERROR reading stderr: {e}\n")
-						finally:
-							stderr_queue.put(None)  # Sentinel to signal end
-					
-					# Start reader threads
-					stdout_thread = threading.Thread(target=read_stdout, daemon=True)
-					stderr_thread = threading.Thread(target=read_stderr, daemon=True)
-					stdout_thread.start()
-					stderr_thread.start()
-					
-					stdout_output = ""
-					stderr_output = ""
-					stdout_done = False
-					stderr_done = False
-					start_time = time.time()
-					
-					while not (stdout_done and stderr_done):
-						# Read from stdout
-						if not stdout_done:
-							try:
-								line = stdout_queue.get(timeout=0.1)
-								if line is None:
-									stdout_done = True
-								else:
-									stdout_output += line
-									print(line, end='')
-									sys.stdout.flush()
-									log_file.write(line)
-									log_file.flush()
-							except queue.Empty:
-								pass
-						
-						# Read from stderr
-						if not stderr_done:
-							try:
-								line = stderr_queue.get(timeout=0.1)
-								if line is None:
-									stderr_done = True
-								else:
-									stderr_output += line
-									print(line, end='', file=sys.stderr)
-									sys.stderr.flush()
-									log_file.write(f"--- STDERR ---\n{line}")
-									log_file.flush()
-							except queue.Empty:
-								pass
-						
-						# Check if process finished
-						if proc.poll() is not None:
-							# Process finished, wait a bit for threads to finish reading remaining data
-							time.sleep(0.5)
-							# Try to get any remaining output
-							for _ in range(10):  # Try up to 10 more times
-								try:
-									line = stdout_queue.get_nowait()
-									if line is None:
-										stdout_done = True
-									else:
-										stdout_output += line
-										print(line, end='')
-										sys.stdout.flush()
-										log_file.write(line)
-								except queue.Empty:
-									break
-							for _ in range(10):
-								try:
-									line = stderr_queue.get_nowait()
-									if line is None:
-										stderr_done = True
-									else:
-										stderr_output += line
-										print(line, end='', file=sys.stderr)
-										sys.stderr.flush()
-										log_file.write(f"--- STDERR ---\n{line}")
-								except queue.Empty:
-									break
-							break
-					
-					# Get final return code if not already set
-					if 'test_result' not in locals() or test_result is None:
-						try:
-							test_result = proc.wait(timeout=5)
-						except subprocess.TimeoutExpired:
-							proc.kill()
-							test_result = 1
-					
-					# Wait for threads to finish
-					stdout_thread.join(timeout=2)
-					stderr_thread.join(timeout=2)
-					
-					# If no output and non-zero exit, report error with diagnostic info
-					if not stdout_output and not stderr_output and test_result != 0:
-						error_msg = f"\n{'='*70}\n"
-						error_msg += f"ERROR: Test exited with code {test_result} but produced no output.\n"
-						error_msg += f"{'='*70}\n"
-						error_msg += f"Command: {' '.join(test_cmd)}\n"
-						error_msg += f"\nPossible causes:\n"
-						error_msg += f"1. Test program crashed before writing any output\n"
-						error_msg += f"2. Test program cannot connect to {test_host}:{test_port}\n"
-						error_msg += f"3. Test executable has a runtime error\n"
-						error_msg += f"\nDiagnostic steps:\n"
-						error_msg += f"1. Try running manually: {' '.join(test_cmd)}\n"
-						error_msg += f"2. Check if executable works: {test_executable} --help\n"
-						error_msg += f"3. Check if echo server is running: cat /tmp/qemu_serial.log | grep -i 'echo server running'\n"
-						error_msg += f"4. Test connectivity: ping -c 1 {test_host}\n"
-						error_msg += f"5. Test UDP port: nc -u -v {test_host} {test_port} < /dev/null\n"
-						error_msg += f"{'='*70}\n"
-						print(error_msg, file=sys.stderr)
-						log_file.write(error_msg)
-						
-						# Try to get more info by running with strace if available
-						try:
-							strace_test = subprocess.run(['which', 'strace'], 
-							                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-							                            timeout=1)
-							if strace_test.returncode == 0:
-								error_msg = f"\nTrying strace to diagnose the issue...\n"
-								print(error_msg, file=sys.stderr)
-								log_file.write(error_msg)
-								# Use strace with more comprehensive tracing
-								strace_result = subprocess.run(['strace', '-e', 'trace=all', '-s', '200', 
-								                              '-o', '/tmp/test_strace.log'] + test_cmd,
-								                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-								                             text=True, timeout=10)
-								if os.path.exists('/tmp/test_strace.log'):
-									try:
-										with open('/tmp/test_strace.log', 'r') as f:
-											strace_output = f.read()
-											# Show last 100 lines for more context
-											lines = strace_output.split('\n')
-											last_lines = '\n'.join(lines[-100:])
-											error_msg = f"\nLast 100 lines of strace output:\n{last_lines}\n"
-											print(error_msg, file=sys.stderr)
-											log_file.write(error_msg)
-											
-											# Also check for exit calls
-											exit_lines = [line for line in lines if 'exit' in line.lower() or 'exit_group' in line.lower()]
-											if exit_lines:
-												error_msg = f"\nExit-related system calls:\n" + '\n'.join(exit_lines) + "\n"
-												print(error_msg, file=sys.stderr)
-												log_file.write(error_msg)
-									except:
-										pass
-						except:
-							pass
-					elif test_result != 0:
-						# Test failed but we have output, so just note the exit code
-						error_msg = f"\nTest exited with code {test_result}\n"
-						print(error_msg, file=sys.stderr)
-						log_file.write(error_msg)
-					
-					log_file.flush()
-						
-				except FileNotFoundError:
-					error_msg = f"ERROR: Test executable not found: {test_cmd[0]}\n"
-					error_msg += f"       Full command: {' '.join(test_cmd)}\n"
-					print(error_msg, file=sys.stderr)
-					log_file.write(error_msg)
-					log_file.flush()
-					test_result = 1
-				except Exception as e:
-					error_msg = f"ERROR: Exception running test: {e}\n"
-					error_msg += f"       Command: {' '.join(test_cmd)}\n"
-					print(error_msg, file=sys.stderr)
-					log_file.write(error_msg)
-					log_file.flush()
-					test_result = 1
-			
-			# Append test output to qemu_serial.log so user can see it there too
-			try:
-				with open(test_log_file, 'r') as log_file:
-					test_output = log_file.read()
-					if test_output:
-						with open(qemu_stdout_log, 'a') as serial_log:
-							serial_log.write(f"\n{'='*70}\n")
-							serial_log.write("Test Echo Server Output:\n")
-							serial_log.write(f"{'='*70}\n")
-							serial_log.write(test_output)
-							serial_log.write(f"{'='*70}\n")
-			except:
-				pass
-			
-			print(f"\n{'='*70}")
-			print(f"Test completed with exit code: {test_result}")
-			print(f"Test output saved to: {test_log_file}")
-			print(f"Test output also appended to: {qemu_stdout_log}")
-			print(f"{'='*70}\n")
-			
+			test_result = subprocess.call(test_cmd)
 			cleanup_qemu()
 			sys.exit(test_result)
 		except KeyboardInterrupt:

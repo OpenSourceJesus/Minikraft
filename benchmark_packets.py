@@ -188,17 +188,24 @@ def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port,
                     sys.exit(1)
                 elif has_warning:
                     # Warnings are OK - continue (even if returncode != 0)
-                    print(f"  NOTE: Build completed with warnings (exit code: {returncode})")
+                    # Suppress warning output to keep benchmark output clean
+                    # Only show a brief note that warnings occurred
+                    pass  # Don't print anything - warnings are expected and not interesting
                 # else: no clear error or warning - continue anyway (build might have succeeded)
-            
-            print(f"  WARNING: Command returned non-zero exit code: {returncode}")
-            if stderr:
-                print(f"  stderr: {stderr[:500]}")
+            else:
+                # For non-minikraft runs, show warnings normally
+                print(f"  WARNING: Command returned non-zero exit code: {returncode}")
+                if stderr:
+                    print(f"  stderr: {stderr[:500]}")
         
         # Parse timing data
         timings = parse_timing_output(stdout)
         if timings:
             print(f"  Collected {len(timings)} packet timings")
+            # Check if all packets timed out (might indicate echo server not running)
+            all_timeout = all(t.get('timeout', False) for t in timings)
+            if all_timeout and len(timings) > 0:
+                print(f"  WARNING: All {len(timings)} packets timed out - echo server may not be running")
             all_timings.append(timings)
         else:
             print(f"  WARNING: No timing data found in output")
@@ -220,13 +227,20 @@ def calculate_statistics(timings_list):
     all_latencies = []
     all_bytes = []
     packets_per_second = []
+    total_collected = 0
+    total_timeout = 0
+    total_error = 0
     
     for run_timings in timings_list:
         if not run_timings:
             continue
         
+        total_collected += len(run_timings)
+        
         # Filter out packets that failed (timeout or error)
         successful_timings = [t for t in run_timings if not t.get('timeout', False) and not t.get('error', False)]
+        total_timeout += sum(1 for t in run_timings if t.get('timeout', False))
+        total_error += sum(1 for t in run_timings if t.get('error', False))
         
         if not successful_timings:
             continue
@@ -259,6 +273,9 @@ def calculate_statistics(timings_list):
         'stdev_latency_ms': statistics.stdev(all_latencies) if len(all_latencies) > 1 else 0,
         'mean_pps': statistics.mean(packets_per_second) if packets_per_second else 0,
         'total_packets': len(all_latencies),
+        'total_collected': total_collected,
+        'total_timeout': total_timeout,
+        'total_error': total_error,
         'total_bytes': sum(all_bytes),
     }
     
@@ -485,6 +502,26 @@ def main():
     minikraft_stats = calculate_statistics(minikraft_timings)
     regular_stats = calculate_statistics(regular_timings)
     
+    def _print_total_packets(stats):
+        total = stats['total_packets']
+        collected = stats.get('total_collected', total)
+        timeout = stats.get('total_timeout', 0)
+        err = stats.get('total_error', 0)
+        if collected > total:
+            filtered = collected - total
+            parts = [f"  Total packets: {total} successful"]
+            if timeout or err:
+                details = []
+                if timeout:
+                    details.append(f"{timeout} timeout")
+                if err:
+                    details.append(f"{err} error")
+                parts.append(f" ({filtered} filtered: {', '.join(details)})")
+            parts.append(f" of {collected} collected")
+            print("".join(parts))
+        else:
+            print(f"  Total packets: {total}")
+
     if minikraft_stats:
         print("\nMinikraft Statistics:")
         print(f"  Mean latency: {minikraft_stats['mean_latency_ms']:.2f} ms")
@@ -492,7 +529,7 @@ def main():
         print(f"  Min/Max latency: {minikraft_stats['min_latency_ms']:.2f} / {minikraft_stats['max_latency_ms']:.2f} ms")
         print(f"  Std deviation: {minikraft_stats['stdev_latency_ms']:.2f} ms")
         print(f"  Mean packets/sec: {minikraft_stats['mean_pps']:.1f}")
-        print(f"  Total packets: {minikraft_stats['total_packets']}")
+        _print_total_packets(minikraft_stats)
     
     if regular_stats:
         print("\nRegular Linux Statistics:")
@@ -501,7 +538,7 @@ def main():
         print(f"  Min/Max latency: {regular_stats['min_latency_ms']:.2f} / {regular_stats['max_latency_ms']:.2f} ms")
         print(f"  Std deviation: {regular_stats['stdev_latency_ms']:.2f} ms")
         print(f"  Mean packets/sec: {regular_stats['mean_pps']:.1f}")
-        print(f"  Total packets: {regular_stats['total_packets']}")
+        _print_total_packets(regular_stats)
     
     # Create visualizations
     if minikraft_stats or regular_stats:

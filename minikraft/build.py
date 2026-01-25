@@ -21,13 +21,13 @@ BARE_METAL_DEFS = [
 ]
 
 class MiniKraftBuilder:
-    def __init__(self, source_dir="src", build_dir="build", arch="x86_64", network_type="user", bare_metal=False, qemu_path=None, echo_mode=False):
+    def __init__(self, source_dir="src", build_dir="build", arch="x86_64", network_type="user", bare_metal=False, qemu_path=None, echo=False):
         self.source_dir = Path(source_dir)
         self.build_dir = Path(build_dir)
         self.arch = arch
         self.network_type = network_type  # "user" or "tap"
         self.bare_metal = bare_metal  # If True, disable virtio/networking
-        self.echo_mode = echo_mode  # If True, run echo server instead of Hello World
+        self.echo = echo  # If True, run echo server test instead of Hello World
         self.toolchain_prefix = self._detect_toolchain()
         self.qemu_path = self._detect_qemu(qemu_path)
         self.display_backend = self._detect_display_backend()
@@ -117,10 +117,58 @@ class MiniKraftBuilder:
             print("Warning: Could not detect network backends")
             return []
     
-    def _run_command(self, cmd, check=True):
-        """Run a shell command"""
+    def _run_command(self, cmd, check=True, ignore_warnings=False):
+        """Run a shell command
+        
+        Args:
+            check: If True, raise exception on non-zero exit code
+            ignore_warnings: If True, don't fail on warnings (only real errors)
+        """
         print(f"Running: {' '.join(cmd)}")
-        result = subprocess.run(cmd, check=check)
+        result = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        
+        # Print output
+        if result.stdout:
+            print(result.stdout, end='')
+        if result.stderr:
+            print(result.stderr, end='', file=sys.stderr)
+        
+        # If ignore_warnings is True, check for real errors vs warnings
+        if ignore_warnings and result.returncode != 0:
+            combined = (result.stderr + result.stdout).lower()
+            
+            # Check for warnings (which are OK)
+            has_warning = any(kw in combined for kw in [
+                'warning:', 'warning ', 'warning:', 'warning[', 'warning(',
+                '[-w', '[-warn', 'unused', 'implicit', 'deprecated',
+                'note:', 'note ', 'suggest', 'maybe-uninitialized',
+                'comparison', 'sign-compare', 'uninitialized', 'format='
+            ])
+            
+            # Check for actual errors (not warnings)
+            has_error = any(kw in combined for kw in [
+                'fatal error:', 'error:', 'cannot open', 'permission denied', 
+                'no such file', 'undefined reference', 'undefined symbol',
+                'collect2: error', 'ld: error', 'multiple definition of',
+                'undefined reference to', 'cannot find -l', 'no input files',
+                'failed to build', 'build failed'
+            ])
+            
+            # If there are warnings but no errors, continue (warnings are OK)
+            if has_warning and not has_error:
+                # Warnings are OK - continue
+                return result
+            elif has_error:
+                # Real error - fail
+                if check:
+                    raise subprocess.CalledProcessError(result.returncode, cmd, result.stdout, result.stderr)
+                return result
+            # else: unknown non-zero exit, be safe and continue if check=False
+        
+        # Normal check behavior
+        if check and result.returncode != 0:
+            raise subprocess.CalledProcessError(result.returncode, cmd, result.stdout, result.stderr)
+        
         return result
     
     def clean(self):
@@ -156,16 +204,14 @@ class MiniKraftBuilder:
             # Use bare metal defines if building for bare metal
             defs = BARE_METAL_DEFS if self.bare_metal else DEFS
             
-            # Add echo mode define if enabled
-            if self.echo_mode:
-                defs = defs + ["-DECHO_MODE=1"]
+            # Add echo server define if --echo flag is set
+            if self.echo:
+                defs = defs + ["-DRUN_ECHO_SERVER=1"]
             
             cmd = [
                 f"{self.toolchain_prefix}gcc",
                 '-Ofast',
-                # '-flto',
                 "-m32",
-                "-march=i686",
                 "-ffreestanding",
                 "-fno-stack-protector",
                 "-fno-pic",
@@ -179,7 +225,11 @@ class MiniKraftBuilder:
                 "-o",
                 str(obj_file)
             ] + defs
-            self._run_command(cmd)
+            # Ignore warnings during compilation - they shouldn't stop the build
+            result = self._run_command(cmd, ignore_warnings=True)
+            # Verify object file was created (even with warnings, gcc should produce the .o file)
+            if not obj_file.exists():
+                raise RuntimeError(f"Compilation failed: {c_file} did not produce {obj_file}")
         
         # Compile assembly files
         for s_file in s_files:
@@ -189,16 +239,20 @@ class MiniKraftBuilder:
             cmd = [
                 f"{self.toolchain_prefix}gcc",
                 '-Ofast',
-                # '-flto',
                 "-m32",
                 "-ffreestanding",
                 "-fno-stack-protector",
+                "-fno-pic",
                 "-c",
                 str(s_file),
                 "-o",
                 str(obj_file)
             ] + DEFS
-            self._run_command(cmd)
+            # Ignore warnings during compilation - they shouldn't stop the build
+            result = self._run_command(cmd, ignore_warnings=True)
+            # Verify object file was created (even with warnings, gcc should produce the .o file)
+            if not obj_file.exists():
+                raise RuntimeError(f"Assembly compilation failed: {s_file} did not produce {obj_file}")
         
         # Link
         kernel_bin = self.build_dir / "kernel.bin"
@@ -211,13 +265,28 @@ class MiniKraftBuilder:
             "-o", str(kernel_bin),
             *[str(obj) for obj in objects]
         ]
+        # Linker errors are real errors, so check=True (default) and ignore_warnings=False (default)
         self._run_command(cmd)
+        
+        # Verify kernel binary was created
+        if not kernel_bin.exists():
+            raise RuntimeError(f"Linking failed: {kernel_bin} was not created")
         
         # Create simple kernel image (multiboot format)
         img_path = self.build_dir / "minikraft.img"
         self._create_kernel_image(kernel_bin, img_path)
         
-        print(f"\n✓ Build complete! Kernel image: {img_path}")
+        # Verify image was created and is valid (not empty)
+        if not img_path.exists():
+            raise RuntimeError(f"Kernel image creation failed: {img_path} was not created")
+        
+        img_size = img_path.stat().st_size
+        if img_size == 0:
+            raise RuntimeError(f"Kernel image is empty (0 bytes): {img_path}")
+        if img_size < 1024:  # Kernel should be at least 1KB
+            raise RuntimeError(f"Kernel image is suspiciously small ({img_size} bytes): {img_path}")
+        
+        print(f"\n✓ Build complete! Kernel image: {img_path} ({img_size} bytes)")
         return img_path
     
     def _create_kernel_image(self, kernel_bin, img_path):
@@ -443,7 +512,7 @@ def main():
     parser.add_argument("--qemu-path", default=None,
                        help="Path to custom QEMU binary (default: auto-detect ../qemu/build/qemu-system-x86_64 or system QEMU)")
     parser.add_argument("--echo", action="store_true",
-                       help="Run echo server test instead of Hello World")
+                       help="Run echo server test instead of Hello World test")
     
     args = parser.parse_args()
     
@@ -454,7 +523,7 @@ def main():
         network_type=args.network,
         bare_metal=args.bare_metal,
         qemu_path=args.qemu_path,
-        echo_mode=args.echo
+        echo=args.echo
     )
     
     try:
