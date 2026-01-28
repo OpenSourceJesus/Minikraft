@@ -113,12 +113,16 @@ void thread_init(void) {
     scheduler_active = 0;
     need_switch = 0;
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("[THREAD] Threading system initialized\n");
+#endif
 }
 
 int thread_create(thread_func_t func, void *arg, size_t stack_size) {
     if (threads_used >= MAX_THREADS) {
+#ifdef ENABLE_LOGGING
         console_puts_serial("[THREAD] ERROR: Maximum threads reached\n");
+#endif
         return -1;
     }
     
@@ -133,7 +137,9 @@ int thread_create(thread_func_t func, void *arg, size_t stack_size) {
     /* Allocate stack */
     t->stack_base = kmalloc(stack_size);
     if (!t->stack_base) {
+#ifdef ENABLE_LOGGING
         console_puts_serial("[THREAD] ERROR: Failed to allocate stack\n");
+#endif
         threads_used--;
         return -1;
     }
@@ -152,6 +158,7 @@ int thread_create(thread_func_t func, void *arg, size_t stack_size) {
     /* Add to thread list */
     thread_list_add(t);
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("[THREAD] Created thread ");
     char buf[16];
     uint32_t n = t->tid;
@@ -172,6 +179,7 @@ int thread_create(thread_func_t func, void *arg, size_t stack_size) {
     buf[i] = '\0';
     console_puts_serial(buf);
     console_puts_serial("\n");
+#endif
     
     return t->tid;
 }
@@ -204,6 +212,7 @@ void thread_exit(void) {
     struct thread *t = current_thread;
     if (!t) return;
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("[THREAD] Thread ");
     char buf[16];
     uint32_t n = t->tid;
@@ -224,6 +233,7 @@ void thread_exit(void) {
     buf[i] = '\0';
     console_puts_serial(buf);
     console_puts_serial(" exiting\n");
+#endif
     
     t->state = THREAD_TERMINATED;
     
@@ -304,6 +314,8 @@ void scheduler_start(void) {
     
     scheduler_active = 1;
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("[SCHEDULER] Scheduler started (100 Hz timer)\n");
     console_puts_serial("[SCHEDULER] Note: Using cooperative threading (threads must yield)\n");
+#endif
 }

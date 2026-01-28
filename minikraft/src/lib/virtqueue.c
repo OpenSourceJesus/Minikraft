@@ -78,7 +78,9 @@ void virtqueue_flush_avail_idx(struct virtqueue *vq) {
                 while (chain_depth < 256) {  /* Prevent infinite loops */
                     struct vring_desc *chain_desc = &vrq->vring.desc[chain_idx];
                     if (chain_desc->flags & VRING_DESC_F_INDIRECT) {
+#ifdef ENABLE_LOGGING
                         uk_pr_err("[VQ] CRITICAL: Descriptor %u in available ring has INDIRECT flag! Clearing it.\n", chain_idx);
+#endif
                         chain_desc->flags &= ~VRING_DESC_F_INDIRECT;
                         chain_desc->addr = 0;
                         chain_desc->len = 0;
@@ -98,7 +100,9 @@ void virtqueue_flush_avail_idx(struct virtqueue *vq) {
         }
         
         if (found_indirect) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] CRITICAL: Found INDIRECT flags in available ring! This will cause QEMU errors.\n");
+#endif
             asm volatile("mfence" ::: "memory");
         }
     }
@@ -153,18 +157,16 @@ void virtqueue_flush_avail_idx(struct virtqueue *vq) {
     (void)verify_idx;  /* Use values to prevent optimization */
     (void)verify_flags;
     
-    /* Additional delay to let memory subsystem and QEMU sync */
-    volatile int sync_delay = 100;
-    while (sync_delay-- > 0);
-    
-    /* Final barrier after delay */
+    /* Memory barrier ensures visibility - no delay needed (callback-based) */
     asm volatile("mfence" ::: "memory");
     
     /* Debug: Log the flush */
     static __u32 flush_count = 0;
     if (++flush_count <= 10 || (flush_count % 100 == 0)) {
+#ifdef ENABLE_LOGGING
         uk_pr_info("[VQ] flush_avail_idx: queue_id=%u, idx=%u, num=%u\n",
                    vq->queue_id, current_idx, num);
+#endif
     }
 }
 
@@ -209,8 +211,10 @@ static inline void virtqueue_ring_update_avail(struct virtqueue_vring *vrq,
     /* CRITICAL: Validate descriptor index before writing */
     /* QEMU will reject indices >= queue size, causing "Guest says index X is available" error */
     if (unlikely(idx >= vrq->vring.num)) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("virtqueue: Invalid descriptor index %u (queue size %u)\n",
                   idx, vrq->vring.num);
+#endif
         return; /* Don't write invalid index */
     }
 
@@ -233,13 +237,17 @@ static inline void virtqueue_ring_update_avail(struct virtqueue_vring *vrq,
     /* Force memory write by reading back to ensure it's in memory and visible to QEMU */
     volatile __u16 verify_ring = ring[avail_idx];
     if (unlikely(verify_ring != idx)) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("[VQ] CRITICAL: Available ring write failed! Wrote %u, read back %u at pos %u\n",
                   idx, verify_ring, avail_idx);
+#endif
         ring[avail_idx] = idx;  /* Retry write */
         asm volatile("mfence" ::: "memory");
         verify_ring = ring[avail_idx];
         if (verify_ring != idx) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] CRITICAL: Retry also failed! Available ring may not be accessible to QEMU!\n");
+#endif
         }
     }
     
@@ -287,7 +295,9 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
     /* CRITICAL: If desc_count is 0, manually count the descriptor chain */
     /* This can happen if vq_info was cleared or never set correctly */
     if (desc_count_to_add == 0) {
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] ERROR: detach_desc: head_idx=%u has desc_count=0! Manually counting chain...\n", head_idx);
+#endif
         /* Manually traverse the chain to count descriptors */
         __u16 chain_count = 1;
         __u16 check_idx = head_idx;
@@ -295,27 +305,35 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
         while (check_desc->flags & VRING_DESC_F_NEXT) {
             check_idx = check_desc->next;
             if (check_idx >= vrq->vring.num && check_idx != VIRTQUEUE_MAX_SIZE) {
+#ifdef ENABLE_LOGGING
                 console_printf("[VQ] ERROR: Invalid next index %u in chain, stopping\n", check_idx);
+#endif
                 break;
             }
             check_desc = &vrq->vring.desc[check_idx];
             chain_count++;
             if (chain_count > 256) {
+#ifdef ENABLE_LOGGING
                 console_printf("[VQ] ERROR: Chain too long, stopping at 256\n");
+#endif
                 break;
             }
         }
         desc_count_to_add = chain_count;
         /* Update vq_info so the traversal below works correctly */
         vq_info->desc_count = chain_count;
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] Recovered: Manually counted %u descriptors in chain\n", chain_count);
+#endif
     }
     
     /* CRITICAL: Validate head_idx BEFORE incrementing desc_avail */
     /* If head_idx is invalid, we can't add it to the free list, so don't increment desc_avail */
     if (unlikely(head_idx >= vrq->vring.num)) {
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] ERROR: detach_desc: Invalid head_idx %u (queue size %u), cannot free descriptors\n",
                        head_idx, vrq->vring.num);
+#endif
         return; /* Don't increment desc_avail if we can't actually free the descriptors */
     }
     
@@ -327,7 +345,9 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
     while (desc->flags & VRING_DESC_F_NEXT && vq_info->desc_count > 0) {
         idx = desc->next;
         if (idx >= vrq->vring.num && idx != VIRTQUEUE_MAX_SIZE) {
+#ifdef ENABLE_LOGGING
             console_printf("[VQ] ERROR: Invalid next index %u in chain during detach\n", idx);
+#endif
             break;
         }
         desc = &vrq->vring.desc[idx];
@@ -337,8 +357,10 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
 
     /* Verify we traversed the entire chain */
     if (vq_info->desc_count != 0) {
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] WARNING: detach_desc: desc_count mismatch! Expected 0, got %u (chain had %u descriptors)\n",
                        vq_info->desc_count, desc_count);
+#endif
     }
     UK_ASSERT(desc_count <= 256); /* Sanity check */
 
@@ -346,8 +368,10 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
     __u16 valid_desc_count = 0;
     for (i = 0; i < desc_count; i++) {
         if (unlikely(descs_to_clear[i] >= vrq->vring.num)) {
+#ifdef ENABLE_LOGGING
             console_printf("[VQ] ERROR: detach_desc: Invalid descriptor index %u in chain (queue size %u)\n",
                            descs_to_clear[i], vrq->vring.num);
+#endif
             /* Skip invalid descriptors - don't try to free them */
             continue;
         }
@@ -356,7 +380,9 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
     
     /* If no valid descriptors, can't add to free list */
     if (valid_desc_count == 0) {
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] ERROR: detach_desc: No valid descriptors in chain (head_idx=%u)\n", head_idx);
+#endif
         return;
     }
     
@@ -384,7 +410,9 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
     
     /* Validate the last descriptor index */
     if (unlikely(last_valid_idx >= vrq->vring.num)) {
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] ERROR: detach_desc: No valid descriptor in chain to link (head_idx=%u)\n", head_idx);
+#endif
         return;
     }
     
@@ -392,8 +420,10 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
     /* VIRTQUEUE_MAX_SIZE (32768) means end of free list */
     __u16 next_free = vrq->head_free_desc;
     if (unlikely(next_free >= vrq->vring.num && next_free != VIRTQUEUE_MAX_SIZE)) {
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] ERROR: detach_desc: head_free_desc is corrupted (%u), resetting to VIRTQUEUE_MAX_SIZE\n",
                        vrq->head_free_desc);
+#endif
         next_free = VIRTQUEUE_MAX_SIZE; /* End of list marker */
     }
     
@@ -405,8 +435,10 @@ static inline void virtqueue_detach_desc(struct virtqueue_vring *vrq,
     /* CRITICAL: Only increment desc_avail AFTER successfully adding to free list */
     /* Use the actual number of valid descriptors we freed */
     vrq->desc_avail += valid_desc_count;
+#ifdef ENABLE_LOGGING
     console_printf("[VQ] detach_desc: head_idx=%u, desc_count=%u (valid=%u), desc_avail: %u -> %u\n",
                    head_idx, desc_count_to_add, valid_desc_count, desc_count_before, vrq->desc_avail);
+#endif
     
     /* Final memory barrier */
     asm volatile("mfence" ::: "memory");
@@ -459,8 +491,11 @@ void virtqueue_host_notify(struct virtqueue *vq)
         /* Log diagnostic information before notification (only for first few notifications) */
         static __u32 notify_pre_check_count = 0;
         if (++notify_pre_check_count <= 3 || (notify_pre_check_count % 100 == 0)) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] host_notify PRE-CHECK: avail_idx=");
+#endif
             /* Convert avail_idx to string */
+#ifdef ENABLE_LOGGING
             if (avail_idx == 0) {
                 console_puts_serial("0");
             } else {
@@ -481,7 +516,9 @@ void virtqueue_host_notify(struct virtqueue *vq)
                 console_puts_serial(idx_str);
             }
             console_puts_serial(", desc_addr=0x");
+#endif
             /* Convert desc_addr to hex */
+#ifdef ENABLE_LOGGING
             char hex_str[32];
             uint64_t val = desc_addr;
             int pos = 0;
@@ -511,6 +548,7 @@ void virtqueue_host_notify(struct virtqueue *vq)
             if (avail_idx == 0) {
                 console_puts_serial("[VQ] WARNING: Available index is 0 - QEMU will see no buffers!\n");
             }
+#endif
         }
     }
     
@@ -546,8 +584,11 @@ void virtqueue_host_notify(struct virtqueue *vq)
             /* Log this diagnostic periodically (first 3 times, then every 100) */
             static __u32 qemu_read_check_count = 0;
             if (++qemu_read_check_count <= 3 || (qemu_read_check_count % 100 == 0)) {
+#ifdef ENABLE_LOGGING
                 console_puts_serial("[VQ] QEMU read check: desc=0x");
+#endif
                 /* Convert desc_addr to hex */
+#ifdef ENABLE_LOGGING
                 char hex_str[32];
                 uint64_t val = desc_addr;
                 int pos = 0;
@@ -612,9 +653,11 @@ void virtqueue_host_notify(struct virtqueue *vq)
                 }
                 
                 /* Calculate what QEMU would read: PFN * 4096 + expected_offset */
+                /* These variables are needed outside the logging block for the if statement at line 686 */
                 uint32_t pfn = (uint32_t)(desc_addr >> 12);
                 uintptr_t qemu_desc_addr = (uintptr_t)pfn * 4096;
                 uintptr_t qemu_avail_addr = qemu_desc_addr + expected_avail_offset;
+#ifdef ENABLE_LOGGING
                 console_puts_serial("[VQ] QEMU would read: PFN=0x");
                 val = pfn;
                 pos = 0;
@@ -643,6 +686,7 @@ void virtqueue_host_notify(struct virtqueue *vq)
                 hex_str[pos] = '\0';
                 console_puts_serial(hex_str);
                 console_puts_serial("\n");
+#endif
                 
                 /* CRITICAL: Verify first few descriptors that QEMU would read */
                 /* QEMU reads descriptors starting from descriptor_table address */
@@ -656,8 +700,11 @@ void virtqueue_host_notify(struct virtqueue *vq)
                         __u16 first_desc_idx = vrq->vring.avail->ring[0];
                         if (first_desc_idx < vrq->vring.num) {
                             struct vring_desc *first_desc = &vrq->vring.desc[first_desc_idx];
+#ifdef ENABLE_LOGGING
                             console_puts_serial("[VQ] First available descriptor: idx=");
+#endif
                             /* Convert first_desc_idx */
+#ifdef ENABLE_LOGGING
                             if (first_desc_idx == 0) {
                                 console_puts_serial("0");
                             } else {
@@ -678,7 +725,9 @@ void virtqueue_host_notify(struct virtqueue *vq)
                                 console_puts_serial(idx_str);
                             }
                             console_puts_serial(", addr=0x");
+#endif
                             /* Convert first_desc->addr to hex */
+#ifdef ENABLE_LOGGING
                             uint64_t desc_addr_val = first_desc->addr;
                             char addr_hex[32];
                             memset(addr_hex, 0, sizeof(addr_hex));
@@ -739,11 +788,13 @@ void virtqueue_host_notify(struct virtqueue *vq)
                             if (first_desc->flags & VRING_DESC_F_INDIRECT) {
                                 console_puts_serial("[VQ] CRITICAL ERROR: First descriptor has INDIRECT flag! QEMU will error!\n");
                             }
+#endif
                         }
                     }
                 }
                 
                 if (qemu_desc_addr != desc_addr) {
+#ifdef ENABLE_LOGGING
                     console_puts_serial("[VQ] CRITICAL: QEMU descriptor address mismatch! QEMU will read from wrong address!\n");
                     console_puts_serial("[VQ]   Actual desc: 0x");
                     val = desc_addr;
@@ -773,7 +824,9 @@ void virtqueue_host_notify(struct virtqueue *vq)
                     hex_str[pos] = '\0';
                     console_puts_serial(hex_str);
                     console_puts_serial(" bytes)\n");
+#endif
                 }
+#endif
             }
         }
     }
@@ -795,8 +848,10 @@ static inline int virtqueue_buffer_enqueue_segments(
         
         /* CRITICAL: Validate buffer length - zero-sized buffers are not allowed */
         if (unlikely(segs->sg_len == 0)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("virtqueue: Zero-sized buffer segment %d not allowed (addr=%p)\n",
                       i, segs->sg_base);
+#endif
             return -EINVAL;
         }
         
@@ -808,12 +863,14 @@ static inline int virtqueue_buffer_enqueue_segments(
         /* CRITICAL: Validate next index from free list */
         /* If it's invalid, the free list is corrupted - try to recover */
         if (unlikely(next_idx >= vrq->vring.num && next_idx != VIRTQUEUE_MAX_SIZE)) {
-            console_printf("[VQ] ERROR: Invalid next descriptor index %u from free list (queue size %u, idx=%u)\n",
-                           next_idx, vrq->vring.num, idx);
             /* Check if this descriptor itself is corrupted */
             struct vring_desc *corrupt_desc = &vrq->vring.desc[idx];
+#ifdef ENABLE_LOGGING
+            console_printf("[VQ] ERROR: Invalid next descriptor index %u from free list (queue size %u, idx=%u)\n",
+                           next_idx, vrq->vring.num, idx);
             console_printf("[VQ] ERROR: Corrupt descriptor state: flags=0x%x, addr=0x%llx, len=%u\n",
                            corrupt_desc->flags, (unsigned long long)corrupt_desc->addr, corrupt_desc->len);
+#endif
             /* Force clean this descriptor and mark end of free list */
             corrupt_desc->flags = 0;
             corrupt_desc->addr = 0;
@@ -829,7 +886,9 @@ static inline int virtqueue_buffer_enqueue_segments(
         if (i < total_desc - 1 && next_idx < vrq->vring.num) {
             struct vring_desc *next_desc = &vrq->vring.desc[next_idx];
             if (unlikely(next_desc->flags & VRING_DESC_F_INDIRECT)) {
+#ifdef ENABLE_LOGGING
                 uk_pr_err("[VQ] WARNING: Next descriptor %u has INDIRECT flag! Clearing it.\n", next_idx);
+#endif
                 next_desc->flags = 0;
                 next_desc->addr = 0;
                 next_desc->len = 0;
@@ -848,15 +907,21 @@ static inline int virtqueue_buffer_enqueue_segments(
         /* Now set address and length - flags are already cleared */
         /* CRITICAL: Validate address and length before setting */
         if (unlikely(segs->sg_base == NULL)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR: NULL sg_base for descriptor %u!\n", idx);
+#endif
             return -EINVAL;
         }
         if (unlikely(segs->sg_len == 0)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR: Zero length for descriptor %u!\n", idx);
+#endif
             return -EINVAL;
         }
         if (unlikely(segs->sg_len > 0xFFFFFFFF)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR: Length too large for descriptor %u: %u\n", idx, segs->sg_len);
+#endif
             return -EINVAL;
         }
         
@@ -870,7 +935,9 @@ static inline int virtqueue_buffer_enqueue_segments(
             /* Set next to point to the next descriptor in our chain */
             /* Validate next_idx is valid before using it */
             if (unlikely(next_idx >= vrq->vring.num && next_idx != VIRTQUEUE_MAX_SIZE)) {
+#ifdef ENABLE_LOGGING
                 uk_pr_err("[VQ] ERROR: Cannot set next=%u for descriptor %u (invalid)\n", next_idx, idx);
+#endif
                 return -EINVAL;
             }
             vrq->vring.desc[idx].next = next_idx;
@@ -882,8 +949,10 @@ static inline int virtqueue_buffer_enqueue_segments(
         
         /* CRITICAL: Verify descriptor was set correctly */
         if (unlikely(vrq->vring.desc[idx].addr == 0 || vrq->vring.desc[idx].len == 0)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR: Descriptor %u has zero addr or len after setup! addr=0x%llx, len=%u\n",
                       idx, (unsigned long long)vrq->vring.desc[idx].addr, vrq->vring.desc[idx].len);
+#endif
             return -EINVAL;
         }
         
@@ -900,7 +969,9 @@ static inline int virtqueue_buffer_enqueue_segments(
         
         /* Verify INDIRECT flag is not accidentally set */
         if (unlikely(desc_flags & VRING_DESC_F_INDIRECT)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR - INDIRECT flag in desc_flags! This should never happen.\n");
+#endif
             desc_flags &= ~VRING_DESC_F_INDIRECT;
         }
         
@@ -912,8 +983,10 @@ static inline int virtqueue_buffer_enqueue_segments(
         
         /* Double-check flags after setting */
         if (unlikely(vrq->vring.desc[idx].flags & VRING_DESC_F_INDIRECT)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR - INDIRECT flag set after assignment! idx=%u, flags=0x%x\n",
                       idx, vrq->vring.desc[idx].flags);
+#endif
             vrq->vring.desc[idx].flags &= ~VRING_DESC_F_INDIRECT;
             asm volatile("mfence" ::: "memory");
         }
@@ -921,10 +994,12 @@ static inline int virtqueue_buffer_enqueue_segments(
         /* Debug: Log descriptor setup for first few descriptors */
         static __u32 desc_setup_count = 0;
         if (++desc_setup_count <= 10) {
+#ifdef ENABLE_LOGGING
             uk_pr_info("[VQ] desc_setup: idx=%u, addr=0x%llx, len=%u, flags=0x%x, next=%u\n",
                        idx, (unsigned long long)vrq->vring.desc[idx].addr,
                        vrq->vring.desc[idx].len, vrq->vring.desc[idx].flags,
                        vrq->vring.desc[idx].next);
+#endif
         }
         
         /* Move to next descriptor for next iteration */
@@ -974,6 +1049,7 @@ int virtqueue_hasdata(struct virtqueue *vq)
     /* Debug: Log when we detect data OR periodically to see the state */
     static __u32 check_count = 0;
     if (has_data || (++check_count % 1000 == 0)) {
+#ifdef ENABLE_LOGGING
         /* Also check what's actually in the used ring for debugging */
         /* This helps us see if QEMU is writing entries before updating idx */
         __u16 ring_idx = last_idx & (vring->vring.num - 1);
@@ -992,6 +1068,7 @@ int virtqueue_hasdata(struct virtqueue *vq)
             uk_pr_warn("[VQ] hasdata: Index mismatch but has_data=false! used_idx=%u, last_idx=%u\n",
                        used_idx, last_idx);
         }
+#endif
     }
     
     return has_data;
@@ -1017,8 +1094,10 @@ int virtqueue_buffer_dequeue(struct virtqueue *vq, void **cookie, __u32 *len)
     __u16 last_idx = vrq->last_used_desc_idx;
     
     /* CRITICAL DIAGNOSTIC: Log dequeue state */
+#ifdef ENABLE_LOGGING
     console_printf("[VQ] dequeue: queue_id=%u, used_idx=%u, last_idx=%u, desc_avail=%u\n",
                    vq->queue_id, current_used_idx, last_idx, vrq->desc_avail);
+#endif
     
     /* CRITICAL FIX: Handle wrap-around correctly */
     /* The used_idx can wrap around (it's a 16-bit counter that can exceed queue size) */
@@ -1034,8 +1113,10 @@ int virtqueue_buffer_dequeue(struct virtqueue *vq, void **cookie, __u32 *len)
         packets_available = (65536 - last_idx) + current_used_idx;
     }
     
+#ifdef ENABLE_LOGGING
     console_printf("[VQ] dequeue: packets_available=%u (used_idx=%u, last_idx=%u)\n",
                    packets_available, current_used_idx, last_idx);
+#endif
     
     /* Check if there's data - account for potential wrap-around */
     if (packets_available == 0) {
@@ -1089,7 +1170,9 @@ int virtqueue_buffer_dequeue(struct virtqueue *vq, void **cookie, __u32 *len)
     
     /* CRITICAL: Verify desc_count is valid */
     if (desc_count_expected == 0) {
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] ERROR: dequeue: head_idx=%u has desc_count=0! This descriptor was never properly enqueued!\n", head_idx);
+#endif
         /* Try to recover by checking the descriptor chain manually */
         __u16 chain_len = 1;
         __u16 check_idx = head_idx;
@@ -1098,15 +1181,19 @@ int virtqueue_buffer_dequeue(struct virtqueue *vq, void **cookie, __u32 *len)
             chain_len++;
             if (chain_len > 256) break; /* Prevent infinite loop */
         }
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] Recovered: Manual chain traversal found %u descriptors\n", chain_len);
+#endif
         desc_count_expected = chain_len;
         /* Update vq_info so detach_desc can use it */
         vrq->vq_info[head_idx].desc_count = chain_len;
     }
     
     /* Debug: Log successful dequeue */
+#ifdef ENABLE_LOGGING
     console_printf("[VQ] dequeue SUCCESS: queue_id=%u, used_idx=%u, head_idx=%u, len=%u, cookie=%p, desc_count=%u, desc_avail before=%u, last_idx before=%u\n",
                    vq->queue_id, used_idx, head_idx, pkt_len, vrq->vq_info[head_idx].cookie, desc_count_expected, desc_avail_before, vrq->last_used_desc_idx);
+#endif
     
     if (len)
         *len = pkt_len;
@@ -1121,6 +1208,7 @@ int virtqueue_buffer_dequeue(struct virtqueue *vq, void **cookie, __u32 *len)
     
     /* CRITICAL: Verify desc_avail was incremented */
     __u16 desc_avail_after = vrq->desc_avail;
+#ifdef ENABLE_LOGGING
     console_printf("[VQ] dequeue: After detach, desc_avail=%u (was %u, expected +%u), last_idx=%u\n",
                    desc_avail_after, desc_avail_before, desc_count_expected, vrq->last_used_desc_idx);
     
@@ -1128,6 +1216,7 @@ int virtqueue_buffer_dequeue(struct virtqueue *vq, void **cookie, __u32 *len)
         console_printf("[VQ] ERROR: desc_avail mismatch! Expected %u, got %u (before=%u, desc_count=%u)\n",
                        desc_avail_before + desc_count_expected, desc_avail_after, desc_avail_before, desc_count_expected);
     }
+#endif
     
     return (vrq->vring.num - vrq->desc_avail);
 }
@@ -1145,7 +1234,9 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
     total_desc = read_bufs + write_bufs;
     
     if (unlikely(total_desc < 1 || total_desc > vrq->vring.num)) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("%u invalid number of descriptor\n", total_desc);
+#endif
         return -EINVAL;
     } else if (vrq->desc_avail < total_desc) {
         return -ENOSPC;
@@ -1156,15 +1247,19 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
     /* CRITICAL: Check if free list is empty (VIRTQUEUE_MAX_SIZE = 32768 = end marker) */
     if (unlikely(head_idx == VIRTQUEUE_MAX_SIZE)) {
         /* Free list is empty, but desc_avail might say otherwise - they're out of sync */
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] ERROR: Free descriptor list is empty (head_free_desc=%u), but desc_avail=%u\n",
                        head_idx, vrq->desc_avail);
+#endif
         
         /* CRITICAL RECOVERY: If desc_avail > 0 but free list is empty, desc_avail is wrong */
         /* The free list is the source of truth - if it's empty, we have no free descriptors */
         /* Reset desc_avail to match reality (0) */
         if (vrq->desc_avail > 0) {
+#ifdef ENABLE_LOGGING
             console_printf("[VQ] RECOVERY: Free list empty but desc_avail=%u, resetting desc_avail to 0\n",
                            vrq->desc_avail);
+#endif
             vrq->desc_avail = 0;
         }
         
@@ -1175,10 +1270,14 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
     /* CRITICAL: Validate head_idx before using it */
     /* If head_idx is invalid (but not the end marker), we have corruption */
     if (unlikely(head_idx >= vrq->vring.num)) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("virtqueue: Invalid head_free_desc %u (queue size %u)\n",
                   head_idx, vrq->vring.num);
+#endif
         /* CRITICAL RECOVERY: Try to rebuild the free list by scanning for free descriptors */
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] RECOVERY: Attempting to rebuild free descriptor list...\n");
+#endif
         /* Mark all descriptors as potentially free and rebuild the list */
         __u16 free_count = 0;
         __u16 prev_free = VIRTQUEUE_MAX_SIZE; /* End marker */
@@ -1206,13 +1305,17 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
         }
         vrq->head_free_desc = (free_count > 0) ? head_idx : VIRTQUEUE_MAX_SIZE;
         vrq->desc_avail = free_count;
+#ifdef ENABLE_LOGGING
         console_printf("[VQ] RECOVERY: Rebuilt free list with %u descriptors, head=%u\n",
                        free_count, vrq->head_free_desc);
+#endif
         
         /* Validate again after recovery */
         if (unlikely(vrq->head_free_desc >= vrq->vring.num && vrq->head_free_desc != VIRTQUEUE_MAX_SIZE)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("virtqueue: Recovery failed, head_free_desc still invalid (%u)\n",
                       vrq->head_free_desc);
+#endif
             return -EINVAL;
         }
         if (vrq->head_free_desc == VIRTQUEUE_MAX_SIZE) {
@@ -1231,17 +1334,21 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
         /* Check for any corruption or stale data */
         if (unlikely(desc_check->flags & VRING_DESC_F_INDIRECT) ||
             desc_check->addr != 0 || desc_check->len != 0) {
+#ifdef ENABLE_LOGGING
             console_printf("[VQ] WARNING: Descriptor %u from free list is not clean! flags=0x%x, addr=0x%llx, len=%u, next=%u\n",
                            head_idx, desc_check->flags, (unsigned long long)desc_check->addr,
                            desc_check->len, desc_check->next);
+#endif
             /* Force clean the descriptor */
             desc_check->flags = 0;
             desc_check->addr = 0;
             desc_check->len = 0;
             /* Validate next field - should be either a valid index or VIRTQUEUE_MAX_SIZE */
             if (desc_check->next >= vrq->vring.num && desc_check->next != VIRTQUEUE_MAX_SIZE) {
+#ifdef ENABLE_LOGGING
                 console_printf("[VQ] ERROR: Descriptor %u has invalid next=%u, resetting to VIRTQUEUE_MAX_SIZE\n",
                                head_idx, desc_check->next);
+#endif
                 desc_check->next = VIRTQUEUE_MAX_SIZE;
             }
             asm volatile("mfence" ::: "memory");
@@ -1257,8 +1364,10 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
     
     /* Validate idx after enqueue */
     if (unlikely(idx >= vrq->vring.num && idx != VIRTQUEUE_MAX_SIZE)) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("virtqueue: Invalid next descriptor index %u (queue size %u)\n",
                   idx, vrq->vring.num);
+#endif
         return -EINVAL;
     }
     
@@ -1275,25 +1384,33 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
         
         /* Verify descriptor is valid */
         if (unlikely(check_desc->flags & VRING_DESC_F_INDIRECT)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR: Descriptor %u in chain has INDIRECT flag set! flags=0x%x\n",
                       check_idx, check_desc->flags);
+#endif
             check_desc->flags &= ~VRING_DESC_F_INDIRECT;
             asm volatile("mfence" ::: "memory");
         }
         
         if (unlikely(check_desc->len == 0)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR: Descriptor %u in chain has zero length!\n", check_idx);
+#endif
         }
         
         if (unlikely(check_desc->addr == 0)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] ERROR: Descriptor %u in chain has zero address!\n", check_idx);
+#endif
         }
         
         chain_count++;
         if (check_desc->flags & VRING_DESC_F_NEXT) {
             check_idx = check_desc->next;
             if (unlikely(check_idx >= vrq->vring.num && check_idx != VIRTQUEUE_MAX_SIZE)) {
+#ifdef ENABLE_LOGGING
                 uk_pr_err("[VQ] ERROR: Invalid next index %u in descriptor chain!\n", check_idx);
+#endif
                 break;
             }
         } else {
@@ -1302,8 +1419,10 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
     }
     
     if (unlikely(chain_count != total_desc)) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("[VQ] ERROR: Descriptor chain length mismatch! Expected %u, found %u\n",
                   total_desc, chain_count);
+#endif
     }
     
     /* Memory barrier to ensure all descriptor writes are visible before updating available ring */
@@ -1313,6 +1432,7 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
     
     /* Debug: Dump actual descriptor values that QEMU will see */
     /* CRITICAL: Validate descriptors before dumping - if they're corrupted, QEMU will crash */
+#ifdef ENABLE_LOGGING
     if (write_bufs > 0) {
         uk_pr_info("[VQ] Descriptor chain dump (QEMU will read these):\n");
         check_idx = head_idx;
@@ -1354,6 +1474,7 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
             }
         }
     }
+#endif
     
     /* CRITICAL: Final validation before making descriptors visible to QEMU */
     /* If descriptors are corrupted here, QEMU will crash */
@@ -1362,26 +1483,36 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
         struct vring_desc *final_check = &vrq->vring.desc[check_idx];
         
         if (unlikely(final_check->addr == 0)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] CRITICAL: desc[%u] has zero addr before notify! Aborting enqueue.\n", check_idx);
+#endif
             return -EINVAL;
         }
         if (unlikely(final_check->len == 0)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] CRITICAL: desc[%u] has zero len before notify! Aborting enqueue.\n", check_idx);
+#endif
             return -EINVAL;
         }
         if (unlikely(final_check->len > 0x1000000)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] CRITICAL: desc[%u] has invalid len %u before notify! Aborting enqueue.\n",
                       check_idx, final_check->len);
+#endif
             return -EINVAL;
         }
         if (unlikely(final_check->flags & VRING_DESC_F_INDIRECT)) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("[VQ] CRITICAL: desc[%u] has INDIRECT flag before notify! Aborting enqueue.\n", check_idx);
+#endif
             return -EINVAL;
         }
         if (final_check->flags & VRING_DESC_F_NEXT) {
             if (unlikely(final_check->next >= vrq->vring.num && final_check->next != VIRTQUEUE_MAX_SIZE)) {
+#ifdef ENABLE_LOGGING
                 uk_pr_err("[VQ] CRITICAL: desc[%u] has invalid next=%u before notify! Aborting enqueue.\n",
                           check_idx, final_check->next);
+#endif
                 return -EINVAL;
             }
             check_idx = final_check->next;
@@ -1396,10 +1527,12 @@ int virtqueue_buffer_enqueue(struct virtqueue *vq, void *cookie,
     /* Debug: Log buffer enqueue */
     static __u32 enqueue_count = 0;
     if (write_bufs > 0 || (++enqueue_count <= 20)) {
+#ifdef ENABLE_LOGGING
         volatile __u16 *avail_idx_ptr = (volatile __u16 *)&vrq->vring.avail->idx;
         __u16 avail_idx = *avail_idx_ptr;
         uk_pr_info("[VQ] enqueue: queue_id=%u, head_idx=%u, write_bufs=%u, avail_idx=%u, desc_avail=%u, chain_len=%u\n",
                    vq->queue_id, head_idx, write_bufs, avail_idx, vrq->desc_avail, chain_count);
+#endif
     }
     
     /* NOTE: For RX queues, we do NOT notify here during fillup */
@@ -1452,8 +1585,10 @@ static void virtqueue_vring_init(struct virtqueue_vring *vrq, __u16 nr_desc,
         
         /* Verify initialization */
         if (vrq->vring.avail->idx != 0) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("virtqueue: Failed to initialize available ring index (got %u)\n",
                       vrq->vring.avail->idx);
+#endif
         }
     }
     
@@ -1475,8 +1610,10 @@ static void virtqueue_vring_init(struct virtqueue_vring *vrq, __u16 nr_desc,
         
         /* Verify initialization */
         if (vrq->vring.used->idx != 0) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("virtqueue: Failed to initialize used ring index (got %u)\n",
                       vrq->vring.used->idx);
+#endif
         }
     }
 }
@@ -1495,7 +1632,9 @@ struct virtqueue *virtqueue_create(__u16 queue_id, __u16 nr_descs, __u16 align,
 
     vrq = kmalloc(sizeof(*vrq) + nr_descs * sizeof(struct virtqueue_desc_info));
     if (!vrq) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("Allocation of virtqueue failed\n");
+#endif
         rc = -ENOMEM;
         goto err_exit;
     }
@@ -1516,8 +1655,10 @@ struct virtqueue *virtqueue_create(__u16 queue_id, __u16 nr_descs, __u16 align,
     
     /* Verify alignment */
     if (((uintptr_t)vrq->vring_mem & (PAGE_SIZE - 1)) != 0) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("virtqueue: CRITICAL - vring_mem is not page-aligned! addr=0x%lx\n",
                   (unsigned long)vrq->vring_mem);
+#endif
         kfree(vrq->vring_mem);
         rc = -EINVAL;
         goto err_freevq;
@@ -1531,7 +1672,9 @@ struct virtqueue *virtqueue_create(__u16 queue_id, __u16 nr_descs, __u16 align,
     uint32_t pfn = (uint32_t)(vring_addr >> 12);
     int is_aligned = (vring_addr & (PAGE_SIZE - 1)) == 0;
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("[VQ] Allocated page-aligned vring memory: addr=0x");
+#endif
     /* Convert address to hex - use proper 64-bit conversion */
     char hex_str[32];
     memset(hex_str, 0, sizeof(hex_str));
@@ -1550,6 +1693,7 @@ struct virtqueue *virtqueue_create(__u16 queue_id, __u16 nr_descs, __u16 align,
         hex_str[pos++] = '0';
     }
     hex_str[pos] = '\0';
+#ifdef ENABLE_LOGGING
     console_puts_serial(hex_str);
     console_puts_serial(", PFN=0x");
     /* Convert PFN to hex */
@@ -1581,6 +1725,7 @@ struct virtqueue *virtqueue_create(__u16 queue_id, __u16 nr_descs, __u16 align,
     if ((vring_addr & (PAGE_SIZE - 1)) != 0) {
         console_puts_serial("[VQ] ERROR: vring_mem is NOT page-aligned! This will cause QEMU to read wrong address!\n");
     }
+#endif
     
     /* CRITICAL: Initialize vq_info array to zero */
     /* This ensures desc_count and cookie start at known values */
@@ -1609,8 +1754,10 @@ struct virtqueue *virtqueue_create(__u16 queue_id, __u16 nr_descs, __u16 align,
             vrq->vring.desc[i].flags = 0;  /* CRITICAL: Must be 0, not INDIRECT */
             /* Verify descriptor is clean */
             if (unlikely(vrq->vring.desc[i].flags & VRING_DESC_F_INDIRECT)) {
+#ifdef ENABLE_LOGGING
                 uk_pr_err("[VQ] ERROR: Descriptor %u STILL has INDIRECT flag after clearing! flags=0x%x\n", 
                          i, vrq->vring.desc[i].flags);
+#endif
                 vrq->vring.desc[i].flags = 0;
                 asm volatile("mfence" ::: "memory");
             }
@@ -1634,13 +1781,17 @@ struct virtqueue *virtqueue_create(__u16 queue_id, __u16 nr_descs, __u16 align,
     } else {
         /* Legacy PCI mode - defer registration until after DRIVER_OK */
         /* Queue will be enabled in virtio_net_start() */
+#ifdef ENABLE_LOGGING
         uk_pr_info("[VQ] Deferring queue %u registration for legacy PCI (will enable after DRIVER_OK)\n", queue_id);
+#endif
     }
     
     return vq;
 
 err_freevq:
+#ifdef ENABLE_LOGGING
     uk_pr_err("Allocation of vring failed\n");
+#endif
     kfree(vrq);
 err_exit:
     return ERR2PTR(rc);
@@ -1740,8 +1891,11 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
     /* DIAGNOSTIC: Always log when notify_host is called */
     static __u32 notify_count = 0;
     notify_count++;
+#ifdef ENABLE_LOGGING
     console_puts_serial("[VQ] notify_host ENTRY: queue_id=");
+#endif
     /* Simple itoa for queue_id */
+#ifdef ENABLE_LOGGING
     if (queue_id == 0) {
         console_puts_serial("0");
     } else {
@@ -1828,15 +1982,19 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         console_puts_serial(hex_str);
     }
     console_puts_serial("\n");
+#endif
     
     if (virtio_device_mode == 1) {
         /* Legacy PCI mode - use I/O ports or memory-mapped legacy registers */
         if (virtio_pci_legacy_base == 0) {
             /* Base is 0 - try to re-read BAR0 to get the correct address */
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] WARNING: Legacy PCI base is 0, attempting to re-read BAR0...\n");
+#endif
             
             /* Re-read BAR0 from PCI config space */
             uint32_t bar0 = pci_read_bar(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0);
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] Re-read BAR0 = 0x");
             /* Convert bar0 to hex */
             if (bar0 == 0) {
@@ -1853,20 +2011,26 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
                 console_puts_serial(hex_str);
             }
             console_puts_serial("\n");
+#endif
             
             if (bar0 != 0 && bar0 != 0xFFFFFFFF) {
                 if ((bar0 & 0x1) == 0) {
                     /* Memory space */
                     virtio_pci_legacy_base = bar0 & ~0xF;
                     virtio_bar_is_io_space = 0;
+#ifdef ENABLE_LOGGING
                     console_puts_serial("[VQ] Set legacy PCI base (memory) = 0x");
+#endif
                 } else {
                     /* I/O space */
                     virtio_pci_legacy_base = bar0 & ~0x3;
                     virtio_bar_is_io_space = 1;
+#ifdef ENABLE_LOGGING
                     console_puts_serial("[VQ] Set legacy PCI base (I/O) = 0x");
+#endif
                 }
                 /* Convert base to hex */
+#ifdef ENABLE_LOGGING
                 if (virtio_pci_legacy_base == 0) {
                     console_puts_serial("0");
                 } else {
@@ -1881,14 +2045,19 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
                     console_puts_serial(hex_str);
                 }
                 console_puts_serial("\n");
+#endif
             } else {
+#ifdef ENABLE_LOGGING
                 console_puts_serial("[VQ] ERROR: Invalid BAR0, cannot determine base address!\n");
                 uk_pr_err("[VQ] notify_host: virtio_pci_legacy_base is 0 and BAR0 is invalid, cannot notify!\n");
+#endif
                 return;
             }
         }
         
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] notify_host: Using legacy PCI notification\n");
+#endif
         
         /* Legacy PCI: Select queue first (offset 0x0E = VIRTIO_PCI_QUEUE_SEL) */
         if (virtio_bar_is_io_space) {
@@ -1905,7 +2074,10 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         /* Use virtio_pci_legacy_read32 which handles both I/O space and memory space */
         uint32_t pfn_check = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
         if (pfn_check == 0) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] ERROR: Queue ");
+#endif
+#ifdef ENABLE_LOGGING
             if (queue_id == 0) {
                 console_puts_serial("0");
             } else {
@@ -1928,9 +2100,11 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
             console_puts_serial(" PFN is 0 before notification! Queue not enabled!\n");
             uk_pr_warn("[VQ] notify_host: Queue %u PFN is 0, queue is not enabled. QEMU will ignore notification!\n",
                        queue_id);
+#endif
             
             /* CRITICAL: Try to re-register the queue if PFN is 0 */
             /* This can happen if QEMU cleared the PFN or if registration failed */
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] Attempting to re-register queue ");
             if (queue_id == 0) {
                 console_puts_serial("0");
@@ -1952,6 +2126,7 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
                 console_puts_serial(qid_str);
             }
             console_puts_serial("...\n");
+#endif
             
             /* Get the virtqueue structure to find the descriptor addresses */
             /* This is a bit of a hack - we need to get the vq from somewhere */
@@ -1962,6 +2137,7 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         
         /* Log PFN value for debugging */
         if (queue_id == 0 && notify_count <= 5) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] Queue 0 PFN check before notify: 0x");
             char pfn_hex[16];
             memset(pfn_hex, 0, sizeof(pfn_hex));
@@ -1974,10 +2150,13 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
             pfn_hex[pos] = '\0';
             console_puts_serial(pfn_hex);
             console_puts_serial(" (queue is enabled)\n");
+#endif
         }
         
         /* Legacy PCI: Write queue_id to QUEUE_NOTIFY (offset 0x10 = VIRTIO_PCI_QUEUE_NOTIFY) */
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] notify_host: Writing to legacy PCI notification register...\n");
+#endif
         if (virtio_bar_is_io_space) {
             uint16_t port = (uint16_t)(virtio_pci_legacy_base + 0x10);
             io_outw(port, queue_id);
@@ -1989,6 +2168,7 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
             /* For memory-mapped I/O, read back to ensure write completed */
             volatile __u16 verify_notify = *notify_reg;
             if (verify_notify != queue_id) {
+#ifdef ENABLE_LOGGING
                 console_puts_serial("[VQ] WARNING: Notification register read back mismatch! wrote=");
                 /* Convert queue_id */
                 if (queue_id == 0) {
@@ -2032,11 +2212,14 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
                     console_puts_serial(val_str);
                 }
                 console_puts_serial("\n");
+#endif
             }
         }
         asm volatile("mfence" ::: "memory");
         
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] notify_host: Legacy PCI notification written successfully\n");
+#endif
         
     } else if (virtio_device_mode == 3) {
         /* Modern PCI mode - use Notify capability */
@@ -2045,7 +2228,9 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         extern void virtio_pci_modern_write16(uint8_t cap_offset, uint8_t offset, uint16_t value);
         
         if (virtio_pci_notify_cap == 0) {
+#ifdef ENABLE_LOGGING
             uk_pr_warn("[VQ] notify_host: Modern PCI Notify capability not found!\n");
+#endif
             return;
         }
         
@@ -2056,6 +2241,7 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         virtio_pci_modern_write16(virtio_pci_notify_cap, (uint8_t)notify_offset, queue_id);
         asm volatile("mfence" ::: "memory");
         
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] notify_host: Modern PCI notification written (queue_id=");
         if (queue_id == 0) {
             console_puts_serial("0");
@@ -2097,16 +2283,21 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
             console_puts_serial(offset_str);
         }
         console_puts_serial(")\n");
+#endif
         
     } else if (virtio_device_mode == 2) {
         /* Modern MMIO mode - use MMIO registers */
         if (virtio_mmio_base == 0) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] ERROR: MMIO base is 0, cannot notify!\n");
             uk_pr_err("[VQ] notify_host: virtio_mmio_base is 0, cannot notify!\n");
+#endif
             return;
         }
         
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] notify_host: Using MMIO notification\n");
+#endif
         
         /* According to virtio spec, we need to select the queue first, then notify */
         /* Select the queue (offset 0x030 = VIRTIO_MMIO_QUEUE_SEL) */
@@ -2121,6 +2312,7 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         volatile uint32_t *queue_ready_reg = (volatile uint32_t *)(virtio_mmio_base + 0x044);
         uint32_t queue_ready = *queue_ready_reg;
         
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] notify_host: queue_ready=");
         console_puts_serial(queue_ready == 1 ? "1" : "0");
         console_puts_serial("\n");
@@ -2128,12 +2320,15 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         /* CRITICAL: Only notify if queue is ready */
         /* If queue isn't ready, QEMU will ignore the notification */
         if (queue_ready != 1) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] ERROR: Queue not ready! Skipping notification!\n");
             uk_pr_warn("[VQ] notify_host: Queue %u not ready (ready=%u), skipping notification\n",
                        queue_id, queue_ready);
             uk_pr_warn("[VQ] notify_host: This is a CRITICAL error - QEMU will not process buffers!\n");
+#endif
             return;
         }
+#endif
         
         /* Write queue_id to QUEUE_NOTIFY register (offset 0x050) */
         /* According to virtio spec 4.2.4: "The driver notifies the device by writing
@@ -2146,7 +2341,9 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         
         /* Write notification - this triggers QEMU to check the available ring */
         /* According to virtio spec, writing to this register causes QEMU to process the queue */
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] notify_host: Writing to MMIO notification register...\n");
+#endif
         *notify_reg = queue_id;
         
         /* Memory barrier after notification to ensure write is visible to QEMU */
@@ -2159,9 +2356,12 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         volatile uint32_t verify_notify = *notify_reg;
         (void)verify_notify; /* Use the value to prevent optimization */
         
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] notify_host: MMIO notification written successfully\n");
+#endif
         
         if (notify_count <= 10) {
+#ifdef ENABLE_LOGGING
             uk_pr_info("[VQ] notify_host: ===== Notification Details (MMIO) =====\n");
             uk_pr_info("[VQ] notify_host: Queue ID: %u\n", queue_id);
             uk_pr_info("[VQ] notify_host: MMIO Base: 0x%x\n", virtio_mmio_base);
@@ -2174,17 +2374,21 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
             uk_pr_info("[VQ] notify_host: QEMU should now check available ring for queue %u\n",
                        queue_id);
             uk_pr_info("[VQ] notify_host: ===== End Notification Details =====\n");
+#endif
         }
         
     } else {
         /* Unknown device mode - cannot notify */
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] ERROR: Unknown device mode, cannot notify!\n");
         uk_pr_err("[VQ] notify_host: Unknown device mode %d, cannot notify!\n", virtio_device_mode);
+#endif
         return;
     }
     
     if (notify_count <= 10 && virtio_device_mode == 1) {
         /* Additional logging for legacy PCI mode */
+#ifdef ENABLE_LOGGING
         uk_pr_info("[VQ] notify_host: ===== Notification Details (Legacy PCI) =====\n");
         uk_pr_info("[VQ] notify_host: Queue ID: %u\n", queue_id);
         uk_pr_info("[VQ] notify_host: Legacy PCI Base: 0x%x\n", virtio_pci_legacy_base);
@@ -2193,6 +2397,7 @@ static void notify_host(struct virtio_dev *vdev, __u16 queue_id) {
         uk_pr_info("[VQ] notify_host: QEMU should now check available ring for queue %u\n",
                    queue_id);
         uk_pr_info("[VQ] notify_host: ===== End Notification Details =====\n");
+#endif
     }
 }
 

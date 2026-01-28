@@ -86,6 +86,7 @@ void isr_handler(struct interrupt_frame *frame) {
         interrupt_handlers[frame->int_no]();
     } else {
         /* Unhandled exception - print error */
+#ifdef ENABLE_LOGGING
         console_puts_serial("[ISR] Unhandled exception: ");
         char buf[32];
         memset(buf, 0, sizeof(buf));
@@ -107,6 +108,7 @@ void isr_handler(struct interrupt_frame *frame) {
         buf[i] = '\0';
         console_puts_serial(buf);
         console_puts_serial("\n");
+#endif
     }
 }
 
@@ -192,6 +194,8 @@ void idt_init(void) {
     /* Load IDT */
     asm volatile("lidt %0" : : "m"(idtp));
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("[IDT] Interrupt Descriptor Table initialized\n");
+#endif
 }
 

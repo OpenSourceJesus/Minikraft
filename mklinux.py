@@ -1294,6 +1294,7 @@ if '--minikraft' not in sys.argv:
 use_tap = '--tap' in sys.argv
 use_minikraft = '--minikraft' in sys.argv
 use_echo = '--echo' in sys.argv
+use_logging = '--enable-logging' in sys.argv or '--log' in sys.argv
 
 if use_minikraft:
 	# Always clean before building to ensure consistent builds and avoid stale object files
@@ -1310,6 +1311,8 @@ if use_minikraft:
 		cmd += ' --network=tap'
 	if use_echo:
 		cmd += ' --echo'
+	if use_logging:
+		cmd += ' --enable-logging'
 	# Use check=False and manually check for real errors (not warnings)
 	result = subprocess.run(cmd.split(), cwd = 'minikraft', capture_output=True, text=True)
 	

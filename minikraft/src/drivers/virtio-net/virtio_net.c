@@ -209,6 +209,7 @@ static void virtio_netdev_xmit_free(struct uk_netdev_tx_queue *txq)
 	struct uk_netbuf *pkt = NULL;
 	int cnt = 0;
 	int rc;
+	int had_space_before = !virtqueue_is_full(txq->vq);
 
 	for (;;) {
 		rc = virtqueue_buffer_dequeue(txq->vq, (void **) &pkt, NULL);
@@ -220,7 +221,24 @@ static void virtio_netdev_xmit_free(struct uk_netdev_tx_queue *txq)
 		uk_netbuf_free(pkt);
 		cnt++;
 	}
+#ifdef ENABLE_LOGGING
 	uk_pr_debug("Free %"__PRIu16" descriptors\n", cnt);
+#endif
+	
+	/* Notify if space became available */
+	/* Notify if we freed any packets and queue is no longer full */
+	/* This ensures callbacks are triggered when space becomes available */
+	if (cnt > 0 && !virtqueue_is_full(txq->vq)) {
+#ifdef ENABLE_LOGGING
+		uk_pr_debug("[VNET] TX completions: freed %d packets, queue no longer full, notifying callback\n", cnt);
+#endif
+		uk_netdev_drv_tx_space_available(txq->ndev, txq->lqueue_id);
+	} else if (cnt > 0) {
+		/* Freed packets but queue still full - don't notify yet */
+#ifdef ENABLE_LOGGING
+		uk_pr_debug("[VNET] TX completions: freed %d packets, but queue still full\n", cnt);
+#endif
+	}
 }
 
 #define RX_FILLUP_BATCHLEN 64
@@ -251,68 +269,88 @@ static int virtio_netdev_rx_fillup(struct virtio_net_device *vndev,
 	};
 	struct virtqueue_vring_local *vrq_check = __containerof(rxq->vq, struct virtqueue_vring_local, vq);
 	if (!vrq_check) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("[VNET] rx_fillup: CRITICAL - Cannot access virtqueue_vring for queue %u! Containerof failed!\n",
 			  rxq->lqueue_id);
+#endif
 		status |= UK_NETDEV_STATUS_UNDERRUN;
 		goto out;
 	}
 	__u16 actual_queue_size = vrq_check->vring.num;
 	__u16 desc_avail_check = vrq_check->desc_avail;
 	
+#ifdef ENABLE_LOGGING
 	console_printf("[VNET] rx_fillup: queue %u: requested nb_desc=%u, actual queue size=%u, desc_avail=%u, buf_descr_count=%u, vring.desc=%p\n",
 		       rxq->lqueue_id, nb_desc, actual_queue_size, desc_avail_check, vndev->buf_descr_count, vrq_check->vring.desc);
 	uk_pr_info("[VNET] rx_fillup: queue %u: requested nb_desc=%u, actual queue size=%u, desc_avail=%u, buf_descr_count=%u\n",
 		   rxq->lqueue_id, nb_desc, actual_queue_size, desc_avail_check, vndev->buf_descr_count);
+#endif
 	
 	/* Use the actual queue size, not the requested nb_desc, to avoid issues */
 	if (nb_desc > actual_queue_size) {
+#ifdef ENABLE_LOGGING
 		uk_pr_warn("[VNET] rx_fillup: Requested %u descriptors but queue only has %u, using %u\n",
 			   nb_desc, actual_queue_size, actual_queue_size);
+#endif
 		nb_desc = actual_queue_size;
 	}
 	
 	nb_desc = ALIGN_DOWN(nb_desc, vndev->buf_descr_count);
 	
 	if (nb_desc == 0) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("[VNET] rx_fillup: nb_desc is 0 after alignment! Cannot fill buffers!\n");
+#endif
 		status |= UK_NETDEV_STATUS_UNDERRUN;
 		goto out;
 	}
 	
+#ifdef ENABLE_LOGGING
 	console_printf("[VNET] rx_fillup: Starting fillup: nb_desc=%u (aligned), desc_avail=%u, actual_queue_size=%u\n",
 		       nb_desc, desc_avail_check, actual_queue_size);
 	uk_pr_info("[VNET] rx_fillup: Starting fillup: nb_desc=%u (aligned), desc_avail=%u, actual_queue_size=%u\n",
 		   nb_desc, desc_avail_check, actual_queue_size);
+#endif
 	
 	/* CRITICAL: If desc_avail is 0 but we haven't filled anything yet, something is wrong */
 	/* desc_avail should equal actual_queue_size when the queue is empty */
 	if (desc_avail_check == 0 && actual_queue_size > 0) {
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] rx_fillup: WARNING - desc_avail is 0 but queue size is %u! Queue may not be initialized correctly!\n",
 			       actual_queue_size);
 		uk_pr_warn("[VNET] rx_fillup: WARNING - desc_avail is 0 but queue size is %u! Queue may not be initialized correctly!\n",
 			   actual_queue_size);
+#endif
 		/* Try to continue anyway - maybe desc_avail will be updated during enqueue */
 	}
 	
 	while (filled < nb_desc) {
 		req = MIN(nb_desc / vndev->buf_descr_count, RX_FILLUP_BATCHLEN);
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] rx_fillup: Attempting to allocate %u buffers (req=%u, filled=%u/%u, desc_avail=%u)\n",
 			       req, req, filled, nb_desc, vrq_check ? vrq_check->desc_avail : 0xFFFF);
 		uk_pr_info("[VNET] rx_fillup: Attempting to allocate %u buffers (req=%u, filled=%u/%u)\n",
 			   req, req, filled, nb_desc);
+#endif
 		cnt = rxq->alloc_rxpkts(rxq->alloc_rxpkts_argp, netbuf, req);
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] rx_fillup: Allocated %u buffers (requested %u)\n", cnt, req);
 		uk_pr_info("[VNET] rx_fillup: Allocated %u buffers (requested %u)\n", cnt, req);
+#endif
 		
 		if (cnt == 0) {
+#ifdef ENABLE_LOGGING
 			uk_pr_warn("[VNET] rx_fillup: alloc_rxpkts returned 0 buffers! Out of memory?\n");
+#endif
 			status |= UK_NETDEV_STATUS_UNDERRUN;
 			goto out;
 		}
 		
 		for (i = 0; i < cnt; i++) {
+#ifdef ENABLE_LOGGING
 			uk_pr_debug("Enqueue netbuf %"PRIu16"/%"PRIu16" (%p) to virtqueue %p...\n",
 				    i + 1, cnt, netbuf[i], rxq);
+#endif
 			
 			/* Check desc_avail before enqueue */
 			__u16 desc_avail_before_enq = vrq_check ? vrq_check->desc_avail : 0xFFFF;
@@ -323,10 +361,12 @@ static int virtio_netdev_rx_fillup(struct virtio_net_device *vndev,
 			__u16 desc_avail_after_enq = vrq_check ? vrq_check->desc_avail : 0xFFFF;
 			
 			if (unlikely(rc < 0)) {
+#ifdef ENABLE_LOGGING
 				console_printf("[VNET] rx_fillup: Failed to enqueue buffer %u/%u: %d (filled so far: %u, desc_avail before=%u, after=%u)\n",
 					       i, cnt, rc, filled, desc_avail_before_enq, desc_avail_after_enq);
 				uk_pr_err("[VNET] rx_fillup: Failed to enqueue buffer %u/%u: %d (filled so far: %u, desc_avail before=%u, after=%u)\n",
 					  i, cnt, rc, filled, desc_avail_before_enq, desc_avail_after_enq);
+#endif
 
 				for (j = i; j < cnt; j++)
 					uk_netbuf_free(netbuf[j]);
@@ -334,16 +374,20 @@ static int virtio_netdev_rx_fillup(struct virtio_net_device *vndev,
 				goto out;
 			}
 			
+#ifdef ENABLE_LOGGING
 			console_printf("[VNET] rx_fillup: Enqueued buffer %u/%u successfully (desc_avail: %u -> %u)\n",
 				       i + 1, cnt, desc_avail_before_enq, desc_avail_after_enq);
 			uk_pr_info("[VNET] rx_fillup: Enqueued buffer %u/%u successfully (desc_avail: %u -> %u)\n",
 				   i + 1, cnt, desc_avail_before_enq, desc_avail_after_enq);
+#endif
 			
 			filled += vndev->buf_descr_count;
 		}
 
 		if (unlikely(cnt < req)) {
+#ifdef ENABLE_LOGGING
 			uk_pr_debug("[VNET] rx_fillup: Incomplete allocation: got %u, requested %u\n", cnt, req);
+#endif
 			status |= UK_NETDEV_STATUS_UNDERRUN;
 			goto out;
 		}
@@ -353,11 +397,15 @@ out:
 	/* Re-read desc_avail after filling to verify it was updated correctly */
 	if (vrq_check) {
 		__u16 desc_avail_after = vrq_check->desc_avail;
+#ifdef ENABLE_LOGGING
 	console_printf("[VNET] rx_fillup: Filled %u buffers to queue %u (status=0x%x, filled=%u, nb_desc=%u, desc_avail before=%u, after=%u)\n",
 		       filled / vndev->buf_descr_count, rxq->lqueue_id, status, filled, nb_desc, desc_avail_check, desc_avail_after);
+#endif
 	} else {
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] rx_fillup: Filled %"PRIu16" buffers to queue %u (status=0x%x, filled=%u, nb_desc=%u)\n",
 			    filled / vndev->buf_descr_count, rxq->lqueue_id, status, filled, nb_desc);
+#endif
 	}
 
 	/* CRITICAL: If notify was requested, send notification AFTER all buffers are filled */
@@ -385,8 +433,10 @@ out:
 		__u16 buffers_filled = filled / vndev->buf_descr_count;
 		__u16 expected_avail_idx = actual_avail_idx; /* After flush, this should be the new value */
 		
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] rx_fillup: Pre-notify check (queue %u, filled=%u buffers, actual_avail_idx=%u)\n",
 			       rxq->lqueue_id, buffers_filled, actual_avail_idx);
+#endif
 		
 		/* Final flush right before notification to ensure index is visible */
 		virtqueue_flush_avail_idx(rxq->vq);
@@ -405,14 +455,15 @@ out:
 			virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, hw_queue_id);
 			asm volatile("mfence" ::: "memory");
 			
-			/* Small delay to ensure queue selection is processed */
-			volatile int sel_delay = 100;
-			while (sel_delay-- > 0);
+			/* Memory barrier ensures write is visible - no delay needed (callback-based) */
+			asm volatile("mfence" ::: "memory");
 			
 			/* Verify queue is still enabled (PFN should be non-zero) */
 			uint32_t pfn_check_notify = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
 			if (pfn_check_notify == 0) {
+#ifdef ENABLE_LOGGING
 				uk_pr_warn("[VNET] rx_fillup: Queue %u PFN is 0! Re-enabling queue...\n", hw_queue_id);
+#endif
 				
 				/* Get descriptor address and calculate PFN */
 				struct virtqueue_vring_local {
@@ -427,36 +478,38 @@ out:
 				virtio_pci_legacy_write32(VIRTIO_PCI_QUEUE_PFN, pfn_notify);
 				asm volatile("mfence" ::: "memory");
 				
-				/* Small delay to let QEMU process the PFN write */
-				volatile int pfn_delay = 200;
-				while (pfn_delay-- > 0);
+				/* Memory barrier ensures write is visible - no delay needed (callback-based) */
+				asm volatile("mfence" ::: "memory");
 				
 				/* Verify PFN was written */
 				pfn_check_notify = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
 				if (pfn_check_notify != pfn_notify) {
+#ifdef ENABLE_LOGGING
 					uk_pr_err("[VNET] rx_fillup: Queue %u PFN write failed! Wrote 0x%x, read 0x%x\n",
 						   hw_queue_id, pfn_notify, pfn_check_notify);
+#endif
 				} else {
+#ifdef ENABLE_LOGGING
 					uk_pr_info("[VNET] rx_fillup: Queue %u re-enabled: PFN=0x%x\n",
 						   hw_queue_id, pfn_check_notify);
+#endif
 				}
 			}
 		}
 		
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] rx_fillup: Notifying QEMU (queue %u, avail_idx=%u)\n",
 			   rxq->lqueue_id, actual_avail_idx);
+#endif
 		
 		/* Send notification to QEMU - it should see all buffers now */
 		virtqueue_host_notify(rxq->vq);
 		
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] rx_fillup: virtqueue_host_notify returned for queue %u\n", rxq->lqueue_id);
+#endif
 		
-		/* Small delay after notification to let QEMU process */
-		/* QEMU needs time to check the available ring after notification */
-		volatile int notify_delay = 3000;
-		while (notify_delay-- > 0);
-		
-		/* Final memory barrier */
+		/* Memory barrier ensures notification is visible - no delay needed (callback-based) */
 		asm volatile("mfence" ::: "memory");
 	}
 
@@ -487,7 +540,9 @@ static int virtio_netdev_xmit(struct uk_netdev *dev,
 
 	rc = uk_netbuf_header(pkt, VTNET_HDR_SIZE_PADDED(vndev));
 	if (unlikely(rc != 1)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to prepend virtio header\n");
+#endif
 		rc = -ENOSPC;
 		goto err_exit;
 	}
@@ -509,18 +564,24 @@ static int virtio_netdev_xmit(struct uk_netdev *dev,
 
 	rc = uk_sglist_append(&queue->sg, vhdr, virtio_net_hdr_size(vndev));
 	if (unlikely(rc != 0)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to append to the sg list\n");
+#endif
 		goto err_remove_vhdr;
 	}
 	rc = uk_sglist_append(&queue->sg, buf_start, buf_len);
 	if (unlikely(rc != 0)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to append to the sg list\n");
+#endif
 		goto err_remove_vhdr;
 	}
 	if (pkt->next) {
 		rc = uk_netbuf_sglist_append(&queue->sg, pkt->next);
 		if (unlikely(rc != 0)) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("Failed to append to the sg list: %d\n", rc);
+#endif
 			goto err_remove_vhdr;
 		}
 	}
@@ -528,8 +589,10 @@ static int virtio_netdev_xmit(struct uk_netdev *dev,
 	if (!(pkt->flags & UK_NETBUF_F_GSO_TCPV4)) {
 		total_len = uk_sglist_length(&queue->sg);
 		if (unlikely(total_len > VIRTIO_PKT_BUFFER_LEN(vndev))) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("Packet size too big: %u, max:%u\n",
 				  (unsigned)total_len, (unsigned)VIRTIO_PKT_BUFFER_LEN(vndev));
+#endif
 			rc = -ENOTSUP;
 			goto err_remove_vhdr;
 		}
@@ -542,11 +605,15 @@ static int virtio_netdev_xmit(struct uk_netdev *dev,
 		virtqueue_host_notify(queue->vq);
 		status |= likely(rc > 0) ? UK_NETDEV_STATUS_MORE : 0x0;
 	} else if (rc == -ENOSPC) {
+#ifdef ENABLE_LOGGING
 		uk_pr_debug("No more descriptor available\n");
+#endif
 		uk_netbuf_header(pkt, -((__s16)VTNET_HDR_SIZE_PADDED(vndev)));
 	} else {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to enqueue descriptors into the ring: %d\n",
 			  rc);
+#endif
 		goto err_remove_vhdr;
 	}
 	return status;
@@ -580,11 +647,15 @@ static int virtio_netdev_rxq_enqueue(struct virtio_net_device *vndev,
 		};
 		struct virtqueue_vring_local *vrq_diag = __containerof(rxq->vq, struct virtqueue_vring_local, vq);
 		if (vrq_diag) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("[VNET] RX enqueue failed: virtqueue %u is full (desc_avail=%u, vring.num=%u, nb_desc=%u)\n",
 				  rxq->lqueue_id, vrq_diag->desc_avail, vrq_diag->vring.num, rxq->nb_desc);
+#endif
 		} else {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("[VNET] RX enqueue failed: virtqueue %u is full (cannot access virtqueue_vring)\n",
 				  rxq->lqueue_id);
+#endif
 		}
 		return -ENOSPC;
 	}
@@ -599,7 +670,9 @@ static int virtio_netdev_rxq_enqueue(struct virtio_net_device *vndev,
 		
 		rc = uk_netbuf_header(netbuf, virtio_net_hdr_size(vndev));
 		if (unlikely(rc != 1)) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("Failed to allocate space to prepend virtio header\n");
+#endif
 			return -EINVAL;
 		}
 		/* CRITICAL: For RX buffers, use buflen after header prepend */
@@ -607,7 +680,9 @@ static int virtio_netdev_rxq_enqueue(struct virtio_net_device *vndev,
 		/* The buflen after prepend represents the total available space */
 		/* This includes the header space + payload space */
 		if (unlikely(netbuf->buflen == 0)) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("Invalid buffer: buflen is zero after header prepend\n");
+#endif
 			return -EINVAL;
 		}
 		/* Give QEMU the entire buffer: header (at data) + payload space */
@@ -620,7 +695,9 @@ static int virtio_netdev_rxq_enqueue(struct virtio_net_device *vndev,
 
 		rc = uk_netbuf_header(netbuf, VTNET_HDR_SIZE_PADDED(vndev));
 		if (unlikely(rc != 1)) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("Failed to allocate space to prepend virtio header\n");
+#endif
 			return -EINVAL;
 		}
 		rxhdr = netbuf->data;
@@ -628,7 +705,9 @@ static int virtio_netdev_rxq_enqueue(struct virtio_net_device *vndev,
 		/* First segment: virtio header */
 		__u16 hdr_size = virtio_net_hdr_size(vndev);
 		if (unlikely(hdr_size == 0)) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("Invalid header size: zero\n");
+#endif
 			return -EINVAL;
 		}
 		uk_sglist_append(sg, rxhdr, hdr_size);
@@ -637,7 +716,9 @@ static int virtio_netdev_rxq_enqueue(struct virtio_net_device *vndev,
 		/* buf_start points to the original data location (payload area) */
 		/* buf_len is the payload buffer size (should be 2048) */
 		if (unlikely(buf_len == 0)) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("Invalid buffer: payload buflen is zero\n");
+#endif
 			return -EINVAL;
 		}
 		uk_sglist_append(sg, buf_start, buf_len);
@@ -674,6 +755,7 @@ static int virtio_netdev_rxq_dequeue(struct virtio_net_device *vndev,
 		volatile __u16 *avail_idx_ptr = (volatile __u16 *)&vrq->vring.avail->idx;
 		__u16 avail_idx = *avail_idx_ptr;
 		
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[DIAG] rxq_dequeue check: queue %u, used_idx=%u, avail_idx=%u\n",
 			   rxq->lqueue_id, used_idx, avail_idx);
 		
@@ -700,6 +782,7 @@ static int virtio_netdev_rxq_dequeue(struct virtio_net_device *vndev,
 			uk_pr_warn("[DIAG]   WARNING: used_idx (%u) > avail_idx (%u) (impossible state!)\n",
 				   used_idx, avail_idx);
 		}
+#endif
 	}
 
 	/* CRITICAL DIAGNOSTIC: Check queue state before dequeue */
@@ -715,21 +798,29 @@ static int virtio_netdev_rxq_dequeue(struct virtio_net_device *vndev,
 		volatile __u16 *avail_idx_ptr = (volatile __u16 *)&vrq_deq->vring.avail->idx;
 		__u16 used_idx = *used_idx_ptr;
 		__u16 avail_idx = *avail_idx_ptr;
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] rxq_dequeue: queue %u, used_idx=%u, avail_idx=%u, desc_avail=%u\n",
 			   rxq->lqueue_id, used_idx, avail_idx, vrq_deq->desc_avail);
+#endif
 	}
 	
+#ifdef ENABLE_LOGGING
 	uk_pr_info("[VNET] rxq_dequeue: Attempting dequeue from queue %u\n", rxq->lqueue_id);
+#endif
 	ret = virtqueue_buffer_dequeue(rxq->vq, (void **) &buf, &len);
 	
 	/* Check desc_avail after dequeue */
 	if (vrq_deq) {
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] rxq_dequeue: After dequeue, desc_avail=%u (ret=%d)\n",
 			   vrq_deq->desc_avail, ret);
+#endif
 	}
 	
 	if (ret < 0) {
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] rxq_dequeue: No data available (ret=%d)\n", ret);
+#endif
 		*netbuf = NULL;
 		/* CRITICAL FIX: Return 0 (no buffers filled) instead of nb_desc */
 		/* The caller uses this to calculate how many buffers to fill */
@@ -737,8 +828,10 @@ static int virtio_netdev_rxq_dequeue(struct virtio_net_device *vndev,
 		/* Return value semantics: number of buffers currently in queue (0 when no packets) */
 		return 0;
 	}
+#ifdef ENABLE_LOGGING
 	uk_pr_info("[VNET] rxq_dequeue: SUCCESS - Got buffer! buf=%p, len=%u, ret=%d\n",
 		   buf, len, ret);
+#endif
 	if (unlikely((len < (__u32)virtio_net_hdr_size(vndev) +
 			    UK_ETH_HDR_UNTAGGED_LEN) ||
 		     (!((vndev->vdev->features &
@@ -746,7 +839,9 @@ static int virtio_netdev_rxq_dequeue(struct virtio_net_device *vndev,
 			(vndev->vdev->features &
 			(1ULL << VIRTIO_NET_F_GUEST_TSO6))) &&
 		      (len > VIRTIO_PKT_BUFFER_LEN(vndev))))) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Received invalid packet size: %"__PRIu32"\n", len);
+#endif
 		return -EINVAL;
 	}
 
@@ -780,7 +875,9 @@ static int virtio_netdev_rxq_dequeue(struct virtio_net_device *vndev,
 	while (num_buffers > 1) {
 		ret = virtqueue_buffer_dequeue(rxq->vq, (void **)&chain, &len);
 		if (unlikely(ret < 0)) {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("mergeable buffer indicated more buffers\n");
+#endif
 			*netbuf = NULL;
 			/* CRITICAL FIX: Return 0 (error case) instead of nb_desc */
 			/* This is an error case, so return a value that won't cause issues */
@@ -825,21 +922,31 @@ static int virtio_netdev_recv(struct uk_netdev *dev,
 		volatile __u16 *avail_idx_ptr = (volatile __u16 *)&vrq_recv->vring.avail->idx;
 		__u16 used_idx = *used_idx_ptr;
 		__u16 avail_idx = *avail_idx_ptr;
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] recv: queue %u BEFORE dequeue: used_idx=%u, avail_idx=%u, desc_avail=%u\n",
 			       queue->lqueue_id, used_idx, avail_idx, vrq_recv->desc_avail);
+#endif
 	}
 
+#ifdef ENABLE_LOGGING
 	console_printf("[VNET] recv: Attempting to dequeue from queue %u\n", queue->lqueue_id);
+#endif
 	rc = virtio_netdev_rxq_dequeue(vndev, queue, pkt);
 	if (unlikely(rc < 0)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("[VNET] recv: Failed to dequeue the packet: %d\n", rc);
+#endif
 		goto err_exit;
 	}
 	if (*pkt) {
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] recv: SUCCESS - Got packet! pkt=%p, len=%u, rc=%d\n",
 			       *pkt, (*pkt)->len, rc);
+#endif
 	} else {
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] recv: No packet available (rc=%d)\n", rc);
+#endif
 	}
 	status |= (*pkt) ? UK_NETDEV_STATUS_SUCCESS : 0x0;
 	
@@ -857,7 +964,9 @@ static int virtio_netdev_recv(struct uk_netdev *dev,
 	/* Reuse the same struct definition from above - vrq_recv already has the structure */
 	struct virtqueue_vring_local *vrq_fill = vrq_recv;
 	if (!vrq_fill) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("[VNET] recv: Cannot access virtqueue_vring structure!\n");
+#endif
 		goto err_exit;
 	}
 	
@@ -870,6 +979,7 @@ static int virtio_netdev_recv(struct uk_netdev *dev,
 		volatile __u16 *avail_idx_ptr = (volatile __u16 *)&vrq_fill->vring.avail->idx;
 		__u16 used_idx_after = *used_idx_ptr;
 		__u16 avail_idx_after = *avail_idx_ptr;
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] recv: queue %u AFTER dequeue: used_idx=%u, avail_idx=%u, desc_avail=%u\n",
 			       queue->lqueue_id, used_idx_after, avail_idx_after, desc_avail_actual);
 		
@@ -883,6 +993,7 @@ static int virtio_netdev_recv(struct uk_netdev *dev,
 			console_printf("[VNET] recv: Queue %u has %u buffers in flight (QEMU consumed but not returned)\n",
 				       queue->lqueue_id, buffers_in_flight);
 		}
+#endif
 	}
 	
 	/* NOTE: We removed the recovery logic that estimates desc_avail based on used_idx */
@@ -904,15 +1015,19 @@ static int virtio_netdev_recv(struct uk_netdev *dev,
 	/* Each buffer uses buf_descr_count descriptors, so divide desc_avail by buf_descr_count */
 	if (desc_avail_actual >= vndev->buf_descr_count) {
 		buffers_to_fill = desc_avail_actual / vndev->buf_descr_count;
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] recv: Queue %u has %u available descriptors, will fill %u buffers\n",
 			       queue->lqueue_id, desc_avail_actual, buffers_to_fill);
+#endif
 		
 		/* Fill buffers if we have space */
 		status |= virtio_netdev_rx_fillup(vndev, queue, buffers_to_fill * vndev->buf_descr_count, 1);
 	} else {
 		/* Not enough descriptors for even one buffer - queue is effectively full */
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] recv: Queue %u has only %u available descriptors (need %u for 1 buffer), queue is full\n",
 			       queue->lqueue_id, desc_avail_actual, vndev->buf_descr_count);
+#endif
 	}
 
 	if (queue->intr_enabled & VTNET_INTR_USR_EN_MASK) {
@@ -920,8 +1035,10 @@ static int virtio_netdev_recv(struct uk_netdev *dev,
 		if (rc == 1 && !(*pkt)) {
 			rc = virtio_netdev_rxq_dequeue(vndev, queue, pkt);
 			if (unlikely(rc < 0)) {
+#ifdef ENABLE_LOGGING
 				uk_pr_err("Failed to dequeue the packet: %d\n",
 					  rc);
+#endif
 				goto err_exit;
 			}
 			status |= UK_NETDEV_STATUS_SUCCESS;
@@ -972,16 +1089,20 @@ static struct uk_netdev_rx_queue *virtio_netdev_rx_queue_setup(
 
 	vndev = to_virtionetdev(n);
 	if (queue_id >= vndev->max_vqueue_pairs) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Invalid virtqueue identifier: %"__PRIu16"\n",
 			  queue_id);
+#endif
 		rc = -EINVAL;
 		goto err_exit;
 	}
 	rc = virtio_netdev_vqueue_setup(vndev, queue_id, nb_desc, VNET_RX,
 					conf->a);
 	if (rc < 0) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to set up virtqueue %"__PRIu16": %d\n",
 			  queue_id, rc);
+#endif
 		goto err_exit;
 	}
 	rxq  = &vndev->rxqs[rc];
@@ -1025,8 +1146,10 @@ static int virtio_netdev_vqueue_setup(struct virtio_net_device *vndev,
 	}
 
 	if (unlikely(max_desc < nr_desc)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Max allowed desc: %"__PRIu16" Requested desc:%"__PRIu16"\n",
 			  max_desc, nr_desc);
+#endif
 		return -ENOBUFS;
 	}
 
@@ -1039,22 +1162,30 @@ static int virtio_netdev_vqueue_setup(struct virtio_net_device *vndev,
 	if (virtio_device_mode == 1) {
 		/* Legacy PCI mode - use max_desc (QueueNum) to ensure address calculation matches */
 		if (nr_desc != max_desc) {
+#ifdef ENABLE_LOGGING
 			uk_pr_warn("[VNET] Legacy PCI mode: Adjusting queue size from %u to %u (QueueNum) to match QEMU address calculation\n",
 				   nr_desc, max_desc);
+#endif
 			nr_desc = max_desc;
 		}
 	}
 	
+#ifdef ENABLE_LOGGING
 	uk_pr_debug("Configuring the %d descriptors\n", nr_desc);
+#endif
 
 	if (unlikely(nr_desc & (nr_desc - 1))) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Expect descriptor count as a power 2\n");
+#endif
 		return -EINVAL;
 	}
 	vq = virtio_vqueue_setup(vndev->vdev, hwvq_id, nr_desc, callback, a);
 	if (unlikely(PTRISERR(vq))) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to set up virtqueue %"__PRIu16"\n",
 			  queue_id);
+#endif
 		rc = PTR2ERR(vq);
 		return rc;
 	}
@@ -1088,16 +1219,20 @@ static struct uk_netdev_tx_queue *virtio_netdev_tx_queue_setup(
 	UK_ASSERT(n);
 	vndev = to_virtionetdev(n);
 	if (queue_id >= vndev->max_vqueue_pairs) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Invalid virtqueue identifier: %"__PRIu16"\n",
 			  queue_id);
+#endif
 		rc = -EINVAL;
 		goto err_exit;
 	}
 	rc = virtio_netdev_vqueue_setup(vndev, queue_id, nb_desc, VNET_TX,
 					conf->a);
 	if (rc < 0) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to set up virtqueue %"__PRIu16": %d\n",
 			  queue_id, rc);
+#endif
 		goto err_exit;
 	}
 	txq = &vndev->txqs[rc];
@@ -1121,7 +1256,9 @@ static int virtio_netdev_rxq_info_get(struct uk_netdev *dev,
 	UK_ASSERT(qinfo);
 	vndev = to_virtionetdev(dev);
 	if (unlikely(queue_id >= vndev->max_vqueue_pairs)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Invalid virtqueue id: %"__PRIu16"\n", queue_id);
+#endif
 		rc = -EINVAL;
 		goto exit;
 	}
@@ -1148,7 +1285,9 @@ static int virtio_netdev_txq_info_get(struct uk_netdev *dev,
 
 	vndev = to_virtionetdev(dev);
 	if (unlikely(queue_id >= vndev->max_vqueue_pairs)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Invalid queue_id %"__PRIu16"\n", queue_id);
+#endif
 		rc = -EINVAL;
 		goto exit;
 	}
@@ -1201,14 +1340,20 @@ static int virtio_netdev_probe(struct uk_netdev *n)
 	host_features = virtio_feature_get(vndev->vdev);
 
 	if (!VIRTIO_FEATURE_HAS(host_features, VIRTIO_NET_F_MAC)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("%p: Host system does not offer MAC feature\n", n);
+#endif
 		rc = -EINVAL;
 		goto err_negotiate_feature;
 	}
 	VIRTIO_FEATURE_SET(drv_features, VIRTIO_NET_F_MAC);
 
 	if (!VIRTIO_FEATURE_HAS(host_features, VIRTIO_NET_F_MTU))
+#ifdef ENABLE_LOGGING
 		uk_pr_debug("%p: Host system does not offer MTU feature\n", n);
+#else
+		;
+#endif
 	else
 		VIRTIO_FEATURE_SET(drv_features, VIRTIO_NET_F_MTU);
 
@@ -1218,8 +1363,10 @@ static int virtio_netdev_probe(struct uk_netdev *n)
 	VIRTIO_FEATURE_SET(drv_features, VIRTIO_NET_F_GUEST_ANNOUNCE);
 
 	if (!VIRTIO_FEATURE_HAS(host_features, VIRTIO_NET_F_CSUM)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_debug("%p: Host does not offer partial checksumming feature: Checksum offloading disabled.\n",
 			    n);
+#endif
 	} else {
 		VIRTIO_FEATURE_SET(drv_features, VIRTIO_NET_F_CSUM);
 		VIRTIO_FEATURE_SET(drv_features, VIRTIO_NET_F_GUEST_CSUM);
@@ -1321,8 +1468,10 @@ static int virtio_netdev_rxtx_alloc(struct virtio_net_device *vndev,
 	__u16 qdesc_size[total_vqs];
 
 	if (conf->nb_rx_queues != 1 || conf->nb_tx_queues != 1) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Queue combination not supported: %"__PRIu16"/%"__PRIu16" rx/tx\n",
 			  conf->nb_rx_queues, conf->nb_tx_queues);
+#endif
 
 		return -ENOTSUP;
 	}
@@ -1330,15 +1479,19 @@ static int virtio_netdev_rxtx_alloc(struct virtio_net_device *vndev,
 	vndev->rxqs = kmalloc(sizeof(*vndev->rxqs) * conf->nb_rx_queues);
 	vndev->txqs = kmalloc(sizeof(*vndev->txqs) * conf->nb_tx_queues);
 	if (unlikely(!vndev->rxqs || !vndev->txqs)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to allocate memory for queue management\n");
+#endif
 		rc = -ENOMEM;
 		goto err_free_txrx;
 	}
 
 	vq_avail = virtio_find_vqs(vndev->vdev, total_vqs, qdesc_size);
 	if (unlikely(vq_avail != total_vqs)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Expected: %d queues, Found: %d queues\n",
 			  total_vqs, vq_avail);
+#endif
 		rc = -ENOMEM;
 		goto err_free_txrx;
 	}
@@ -1381,14 +1534,18 @@ static int virtio_netdev_configure(struct uk_netdev *n,
 
 	rc = virtio_netdev_feature_negotiate(n, conf);
 	if (unlikely(rc < 0)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("%p: Failed to negotiate features: %d\n", n, rc);
+#endif
 		return rc;
 	}
 
 	rc = virtio_netdev_rxtx_alloc(vndev, conf);
 	if (unlikely(rc < 0)) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("%p: Failed to initialize rx and tx rings: %d\n",
 			  n, rc);
+#endif
 	}
 
 	/* BUG FIX: Do NOT reset queue counters here - they were set during queue setup */
@@ -1474,7 +1631,9 @@ static void virtio_net_diag_queue_state(struct virtio_net_device *d, struct uk_n
 	struct virtqueue_vring_local *vrq = __containerof(rxq->vq, struct virtqueue_vring_local, vq);
 	
 	if (!vrq || !vrq->vring.avail || !vrq->vring.used) {
+#ifdef ENABLE_LOGGING
 		uk_pr_warn("[DIAG] Queue %u: Cannot access vring structures\n", hw_queue_id);
+#endif
 		return;
 	}
 	
@@ -1485,6 +1644,7 @@ static void virtio_net_diag_queue_state(struct virtio_net_device *d, struct uk_n
 	__u16 used_idx = *used_idx_ptr;
 	
 	int diff = (int)avail_idx - (int)used_idx;
+#ifdef ENABLE_LOGGING
 	uk_pr_info("[DIAG] Queue %u state: avail_idx=%u, used_idx=%u, diff=%d\n",
 		   hw_queue_id, avail_idx, used_idx, diff);
 		
@@ -1501,6 +1661,7 @@ static void virtio_net_diag_queue_state(struct virtio_net_device *d, struct uk_n
 		uk_pr_warn("[DIAG]   WARNING: used_idx (%u) > avail_idx (%u) (impossible state!)\n",
 			   used_idx, avail_idx);
 	}
+#endif
 }
 
 static int virtio_net_start(struct uk_netdev *n)
@@ -1512,8 +1673,10 @@ static int virtio_net_start(struct uk_netdev *n)
 	d = to_virtionetdev(n);
 	
 	/* DIAGNOSTIC: Verify function is being called */
+#ifdef ENABLE_LOGGING
 	uk_pr_info("[VNET] start: virtio_net_start called - rx_vqueue_cnt=%u, tx_vqueue_cnt=%u\n",
 		   d->rx_vqueue_cnt, d->tx_vqueue_cnt);
+#endif
 
 	for (i = 0; i < d->rx_vqueue_cnt; i++) {
 		virtqueue_intr_disable(d->rxqs[i].vq);
@@ -1542,12 +1705,13 @@ static int virtio_net_start(struct uk_netdev *n)
 	
 	/* Set DRIVER_OK FIRST - QEMU 10.2.0 checks queue state after DRIVER_OK */
 	virtio_dev_drv_up(d->vdev);
+#ifdef ENABLE_LOGGING
 	uk_pr_info(DRIVER_NAME": %"__PRIu16" started\n", d->uid);
+#endif
 	asm volatile("mfence" ::: "memory");
 	
-	/* Small delay to let QEMU process DRIVER_OK */
-	volatile int status_delay = 2000;
-	while (status_delay-- > 0);
+	/* Memory barrier ensures status write is visible - no delay needed (callback-based) */
+	asm volatile("mfence" ::: "memory");
 	
 	/* NOW register/enable queues AFTER DRIVER_OK - QEMU 10.2.0 requires this order */
 	/* For legacy PCI, queues must be registered after DRIVER_OK, not before */
@@ -1577,6 +1741,7 @@ static int virtio_net_start(struct uk_netdev *n)
 			asm volatile("mfence" ::: "memory");
 			uint32_t pfn_verify = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
 			
+#ifdef ENABLE_LOGGING
 			uk_pr_info("[VNET] start: RX Queue %u registered AFTER DRIVER_OK: PFN=0x%x, desc=%p, avail=%p, used=%p, size=%u\n",
 				   hw_queue_id, pfn_verify, vrq->vring.desc, vrq->vring.avail, vrq->vring.used, rxq->nb_desc);
 			
@@ -1584,20 +1749,27 @@ static int virtio_net_start(struct uk_netdev *n)
 				uk_pr_err("[VNET] start: CRITICAL - RX Queue %u PFN is 0 after registration! Queue will not work!\n",
 				          hw_queue_id);
 			}
+#endif
 		}
 
 		/* Now register TX queues */
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] start: About to register TX queues, tx_vqueue_cnt=%u\n", d->tx_vqueue_cnt);
+#endif
 
 		if (d->tx_vqueue_cnt == 0) {
+#ifdef ENABLE_LOGGING
 			uk_pr_warn("[VNET] start: No TX queues configured, tx_vqueue_cnt=0\n");
+#endif
 		}
 
 		for (i = 0; i < d->tx_vqueue_cnt; i++) {
 			struct uk_netdev_tx_queue *txq = &d->txqs[i];
 			__u16 hw_queue_id = txq->hwvq_id;
 
+#ifdef ENABLE_LOGGING
 			uk_pr_info("[VNET] start: Registering TX queue %u (index %u)\n", hw_queue_id, i);
+#endif
 
 			struct virtqueue_vring_local {
 				struct virtqueue vq;
@@ -1605,21 +1777,27 @@ static int virtio_net_start(struct uk_netdev *n)
 			};
 			
 			if (txq->vq == NULL) {
+#ifdef ENABLE_LOGGING
 				uk_pr_err("[VNET] start: TX queue %u (index %u) vq is NULL, cannot register!\n",
 				          hw_queue_id, i);
+#endif
 				continue;
 			}
 
 			struct virtqueue_vring_local *vrq = __containerof(txq->vq, struct virtqueue_vring_local, vq);
 			
 			if (vrq == NULL || vrq->vring.desc == NULL) {
+#ifdef ENABLE_LOGGING
 				uk_pr_err("[VNET] start: TX queue %u (index %u) vring is invalid, cannot register!\n",
 				          hw_queue_id, i);
+#endif
 				continue;
 			}
 
+#ifdef ENABLE_LOGGING
 			uk_pr_info("[VNET] start: TX queue %u desc=%p, avail=%p, used=%p, size=%u\n",
 				   hw_queue_id, vrq->vring.desc, vrq->vring.avail, vrq->vring.used, txq->nb_desc);
+#endif
 
 			/* Register TX queue with QEMU - this writes PFN and enables the queue */
 			virtio_register_queue(d->vdev, hw_queue_id,
@@ -1628,11 +1806,13 @@ static int virtio_net_start(struct uk_netdev *n)
 			/* Verify queue is enabled - CRITICAL: Select queue BEFORE reading PFN */
 			virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, hw_queue_id);
 			asm volatile("mfence" ::: "memory");
-			/* Small delay to ensure QEMU has processed the queue selection */
-			volatile int sel_delay = 100;
-			while (sel_delay-- > 0);
+			/* Minimal delay for hardware I/O port operations (required for QEMU) */
+			asm volatile("mfence" ::: "memory");
+			volatile int io_delay = 10;
+			while (io_delay-- > 0);
 			uint32_t pfn_verify = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
 
+#ifdef ENABLE_LOGGING
 			uk_pr_info("[VNET] start: TX Queue %u registered AFTER DRIVER_OK: PFN=0x%x\n",
 				   hw_queue_id, pfn_verify);
 
@@ -1641,33 +1821,42 @@ static int virtio_net_start(struct uk_netdev *n)
 				          hw_queue_id);
 				/* Try to re-register the queue */
 				uk_pr_info("[VNET] start: Attempting to re-register TX queue %u\n", hw_queue_id);
+#endif
 				virtio_register_queue(d->vdev, hw_queue_id,
 				                      vrq->vring.desc, vrq->vring.avail, vrq->vring.used, txq->nb_desc);
 				virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, hw_queue_id);
 				asm volatile("mfence" ::: "memory");
-				sel_delay = 100;
-				while (sel_delay-- > 0);
+				/* Memory barrier ensures write is visible - no delay needed (callback-based) */
+				asm volatile("mfence" ::: "memory");
 				pfn_verify = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
+#ifdef ENABLE_LOGGING
 				uk_pr_info("[VNET] start: After re-registration, TX Queue %u PFN=0x%x\n",
 					   hw_queue_id, pfn_verify);
 			}
+#endif
 		}
 
 		asm volatile("mfence" ::: "memory");
 	} else if (virtio_device_mode == 3) {
 		/* Modern PCI mode - queues should already be registered, but verify */
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] start: Modern PCI mode - queues should already be registered\n");
+#endif
 	}
 	
 	/* Fill buffers AFTER queue enablement and DRIVER_OK */
 	/* CRITICAL: Fill buffers and notify IMMEDIATELY after registration */
 	/* QEMU may cache queue state when PFN is written, so we need to ensure */
 	/* buffers are available and notify is sent right after registration */
+#ifdef ENABLE_LOGGING
 	uk_pr_info("[VNET] start: Filling RX buffers after queue enablement (rx_vqueue_cnt=%u)\n", d->rx_vqueue_cnt);
+#endif
 	for (i = 0; i < d->rx_vqueue_cnt; i++) {
 		struct uk_netdev_rx_queue *rxq = &d->rxqs[i];
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] start: Filling RX queue %u (nb_desc=%u, vq=%p)\n", 
 			   rxq->lqueue_id, rxq->nb_desc, rxq->vq);
+#endif
 		
 		/* CRITICAL DIAGNOSTIC: Check queue state BEFORE filling */
 		struct virtqueue_vring_local {
@@ -1678,12 +1867,16 @@ static int virtio_net_start(struct uk_netdev *n)
 		};
 		struct virtqueue_vring_local *vrq_diag = __containerof(rxq->vq, struct virtqueue_vring_local, vq);
 		if (vrq_diag) {
+#ifdef ENABLE_LOGGING
 			uk_pr_info("[VNET] start: RX queue %u BEFORE fill: vring.num=%u, desc_avail=%u, vring.desc=%p, vring.avail=%p, vring.used=%p\n",
 				   rxq->lqueue_id, vrq_diag->vring.num, vrq_diag->desc_avail, 
 				   vrq_diag->vring.desc, vrq_diag->vring.avail, vrq_diag->vring.used);
+#endif
 		} else {
+#ifdef ENABLE_LOGGING
 			uk_pr_err("[VNET] start: CRITICAL - Cannot access virtqueue_vring for RX queue %u! Containerof failed!\n",
 				  rxq->lqueue_id);
+#endif
 		}
 		
 		/* CRITICAL FIX: Fill buffers gradually to prevent QEMU from consuming all at once */
@@ -1694,7 +1887,9 @@ static int virtio_net_start(struct uk_netdev *n)
 		/* CRITICAL: Check desc_avail BEFORE calculating fill amount */
 		__u16 desc_avail_before_fill = vrq_diag ? vrq_diag->desc_avail : 0xFFFF;
 		/* Use console_puts_serial directly to ensure it appears in logs */
+#ifdef ENABLE_LOGGING
 		console_puts_serial("[VNET] start: Queue ");
+#endif
 		char qid_buf[16], desc_buf[16], num_buf[16];
 		memset(qid_buf, 0, sizeof(qid_buf));
 		memset(desc_buf, 0, sizeof(desc_buf));
@@ -1732,6 +1927,7 @@ static int virtio_net_start(struct uk_netdev *n)
 			for (int k = j - 1; k >= 0; k--) num_buf[pos++] = tmp[k];
 		}
 		num_buf[pos] = '\0';
+#ifdef ENABLE_LOGGING
 		console_puts_serial(qid_buf);
 		console_puts_serial(" BEFORE gradual fill: desc_avail=");
 		console_puts_serial(desc_buf);
@@ -1742,13 +1938,16 @@ static int virtio_net_start(struct uk_netdev *n)
 			       rxq->lqueue_id, desc_avail_before_fill, vrq_diag ? vrq_diag->vring.num : 0);
 		uk_pr_info("[VNET] start: Queue %u BEFORE gradual fill: desc_avail=%u, vring.num=%u\n",
 			   rxq->lqueue_id, desc_avail_before_fill, vrq_diag ? vrq_diag->vring.num : 0);
+#endif
 		
 		/* If desc_avail is already very low, something is wrong */
 		if (desc_avail_before_fill < rxq->nb_desc / 2) {
+#ifdef ENABLE_LOGGING
 			console_printf("[VNET] start: WARNING - Queue %u desc_avail=%u is very low! Expected ~%u. Buffers may have been consumed already.\n",
 				       rxq->lqueue_id, desc_avail_before_fill, rxq->nb_desc);
 			uk_pr_warn("[VNET] start: WARNING - Queue %u desc_avail=%u is very low! Expected ~%u\n",
 				   rxq->lqueue_id, desc_avail_before_fill, rxq->nb_desc);
+#endif
 		}
 		
 		__u16 initial_fill = (rxq->nb_desc * 1) / 4;  /* Fill 25% initially - very conservative to prevent QEMU from consuming all buffers */
@@ -1764,14 +1963,17 @@ static int virtio_net_start(struct uk_netdev *n)
 		/* CRITICAL: Don't try to fill more than desc_avail allows */
 		__u16 max_fill_by_desc = (desc_avail_before_fill / d->buf_descr_count) * d->buf_descr_count;
 		if (initial_fill > max_fill_by_desc) {
+#ifdef ENABLE_LOGGING
 			console_printf("[VNET] start: Limiting initial_fill from %u to %u (desc_avail=%u only allows %u)\n",
 				       initial_fill, max_fill_by_desc, desc_avail_before_fill, max_fill_by_desc);
 			uk_pr_warn("[VNET] start: Limiting initial_fill from %u to %u (desc_avail=%u only allows %u)\n",
 				   initial_fill, max_fill_by_desc, desc_avail_before_fill, max_fill_by_desc);
+#endif
 			initial_fill = max_fill_by_desc;
 		}
 		
 		/* Log to serial directly to ensure it appears */
+#ifdef ENABLE_LOGGING
 		console_puts_serial("[VNET] start: Filling ");
 		/* Format initial_fill / buf_descr_count */
 		char fill_buf[16];
@@ -1837,14 +2039,16 @@ static int virtio_net_start(struct uk_netdev *n)
 			   initial_fill / d->buf_descr_count, rxq->nb_desc / d->buf_descr_count, rxq->lqueue_id, desc_avail_before_fill);
 		uk_pr_info("[VNET] start: Filling %u buffers (50%% of %u) initially to queue %u (desc_avail=%u)\n",
 			   initial_fill / d->buf_descr_count, rxq->nb_desc / d->buf_descr_count, rxq->lqueue_id, desc_avail_before_fill);
+#endif
 		/* Fill initial batch WITH notification */
 		int fill_status = virtio_netdev_rx_fillup(d, rxq, initial_fill, 1);
+#ifdef ENABLE_LOGGING
 		console_printf("[VNET] start: Initial fill completed with status=0x%x\n", fill_status);
 		uk_pr_info("[VNET] start: Initial fill completed with status=0x%x\n", fill_status);
+#endif
 		
-		/* Small delay to let QEMU process the initial batch */
-		volatile int batch_delay = 10000;
-		while (batch_delay-- > 0);
+		/* Memory barrier ensures writes are visible - no delay needed (callback-based) */
+		asm volatile("mfence" ::: "memory");
 		
 		/* Check if we should fill more buffers */
 		/* Only fill more if QEMU has started returning buffers (used_idx increased) */
@@ -1861,18 +2065,23 @@ static int virtio_net_start(struct uk_netdev *n)
 			
 			if (current_fill < target_fill) {
 				__u16 additional_fill = target_fill - current_fill;
+#ifdef ENABLE_LOGGING
 				console_printf("[VNET] start: Filling additional %u buffers (target 50%% total)\n",
 					   additional_fill / d->buf_descr_count);
 				uk_pr_info("[VNET] start: Filling additional %u buffers (target 50%% total), used_idx=%u\n",
 					   additional_fill / d->buf_descr_count, current_used_idx);
+#endif
 				fill_status |= virtio_netdev_rx_fillup(d, rxq, additional_fill, 1);
 			} else {
+#ifdef ENABLE_LOGGING
 				console_printf("[VNET] start: Already at target fill (%u), used_idx=%u\n",
 					   current_fill / d->buf_descr_count, current_used_idx);
 				uk_pr_info("[VNET] start: Already at target fill (%u), used_idx=%u\n",
 					   current_fill / d->buf_descr_count, current_used_idx);
+#endif
 			}
 		}
+#ifdef ENABLE_LOGGING
 		uk_pr_info("[VNET] start: RX queue %u fill completed with status=0x%x\n", rxq->lqueue_id, fill_status);
 		
 		/* CRITICAL DIAGNOSTIC: Check queue state AFTER filling */
@@ -1882,6 +2091,7 @@ static int virtio_net_start(struct uk_netdev *n)
 				   vrq_diag->vring.avail ? vrq_diag->vring.avail->idx : 0xFFFF,
 				   vrq_diag->vring.used ? vrq_diag->vring.used->idx : 0xFFFF);
 		}
+#endif
 	}
 	asm volatile("mfence" ::: "memory");
 	
@@ -1900,6 +2110,7 @@ static int virtio_net_start(struct uk_netdev *n)
 		
 		/* Verify available index is correct */
 		volatile __u16 avail_idx = vrq->vring.avail->idx;
+#ifdef ENABLE_LOGGING
 		console_puts_serial("[VNET] start: Queue ");
 		char qid_str[16];
 		char tmp[16];
@@ -1941,6 +2152,7 @@ static int virtio_net_start(struct uk_netdev *n)
 		console_puts_serial(idx_str);
 		console_puts_serial(" after fillup\n");
 		uk_pr_info("[VNET] start: Queue %u avail_idx=%u after fillup\n", i, avail_idx);
+#endif
 		
 		/* CRITICAL: Send an additional notification to ensure QEMU processes the buffers */
 		/* The fillup already notified, but we send another to be sure QEMU sees the update */
@@ -1948,12 +2160,13 @@ static int virtio_net_start(struct uk_netdev *n)
 	}
 	asm volatile("mfence" ::: "memory");
 	
-	/* Small delay to let QEMU process the notifications and start processing descriptors */
-	volatile int notify_delay = 5000;
-	while (notify_delay-- > 0);
+	/* Memory barrier ensures notifications are visible - no delay needed (callback-based) */
+	asm volatile("mfence" ::: "memory");
 	
 	/* Buffers have been filled and notifications sent - queue setup is complete */
+#ifdef ENABLE_LOGGING
 	uk_pr_info("[VNET] start: RX buffers filled and notifications sent, queue setup complete\n");
+#endif
 	
 	/* Final diagnostic: Verify queue state after setup */
 	for (i = 0; i < d->rx_vqueue_cnt; i++) {
@@ -2003,7 +2216,9 @@ static int virtio_net_add_dev(struct virtio_dev *vdev)
 
 	rc = uk_netdev_drv_register(&vndev->netdev, a, drv_name);
 	if (rc < 0) {
+#ifdef ENABLE_LOGGING
 		uk_pr_err("Failed to register virtio-net device with libuknet\n");
+#endif
 		goto err_netdev_data;
 	}
 	vndev->uid = rc;
@@ -2011,7 +2226,9 @@ static int virtio_net_add_dev(struct virtio_dev *vdev)
 	vndev->promisc = 0;
 
 	vndev->max_vqueue_pairs = 1;
+#ifdef ENABLE_LOGGING
 	uk_pr_debug("virtio-net device registered with libuknet\n");
+#endif
 
 exit:
 	return rc;

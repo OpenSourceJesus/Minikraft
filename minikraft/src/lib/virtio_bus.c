@@ -388,7 +388,9 @@ int virtio_pci_found = 0;
 void virtio_bus_register_driver(struct virtio_driver *drv) {
     if (driver_count < 8) {
         drivers[driver_count++] = drv;
+#ifdef ENABLE_LOGGING
         uk_pr_info("Registered virtio driver, count: %d\n", driver_count);
+#endif
     }
 }
 
@@ -401,12 +403,16 @@ __u64 virtio_feature_get(struct virtio_dev *vdev) {
     if (virtio_device_mode == 1) {
         /* Legacy PCI mode - read from memory-mapped or I/O port registers */
         uint32_t features = virtio_pci_legacy_read32(VIRTIO_PCI_HOST_FEATURES);
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Read host features from legacy PCI 0x%x: 0x%x\n",
                    virtio_pci_legacy_base, features);
+#endif
         
         /* If features are all zero, device might not be responding - use fallback */
         if (features == 0) {
+#ifdef ENABLE_LOGGING
             uk_pr_warn("virtio: Legacy PCI read returned zero features, using fallback\n");
+#endif
             goto fallback;
         }
         
@@ -420,7 +426,9 @@ __u64 virtio_feature_get(struct virtio_dev *vdev) {
         uint32_t features_high = virtio_pci_modern_read32(virtio_pci_common_cap, 0x04);
         
         __u64 features = ((__u64)features_high << 32) | features_low;
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Read host features from modern PCI: 0x%llx\n", (unsigned long long)features);
+#endif
         return features;
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
         /* Modern MMIO mode - read from MMIO registers */
@@ -433,12 +441,16 @@ __u64 virtio_feature_get(struct virtio_dev *vdev) {
         uint32_t features_high = virtio_mmio_read32(VIRTIO_MMIO_DEVICE_FEATURES);
         
         __u64 features = ((__u64)features_high << 32) | features_low;
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Read host features from MMIO 0x%x: low=0x%x, high=0x%x, combined=0x%llx\n",
                    virtio_mmio_base, features_low, features_high, (unsigned long long)features);
+#endif
         
         /* If features are all zero, MMIO might not be working */
         if (features == 0) {
+#ifdef ENABLE_LOGGING
             uk_pr_warn("virtio: MMIO read returned zero features, trying fallback\n");
+#endif
             goto fallback;
         }
         
@@ -450,8 +462,10 @@ fallback:
     __u64 fallback_features = (1ULL << VIRTIO_F_VERSION_1) |
                               (1ULL << VIRTIO_NET_F_MAC) |
                               (1ULL << VIRTIO_NET_F_STATUS);
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio: Using fallback features (device not available): 0x%llx\n",
                (unsigned long long)fallback_features);
+#endif
     return fallback_features;
 }
 
@@ -463,7 +477,9 @@ void virtio_feature_set(struct virtio_dev *vdev) {
     if (virtio_device_mode == 1) {
         /* Legacy PCI mode - write to memory-mapped registers */
         virtio_pci_legacy_write32(VIRTIO_PCI_GUEST_FEATURES, (uint32_t)(vdev->features & 0xFFFFFFFF));
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Features negotiated (legacy): 0x%x\n", (uint32_t)(vdev->features & 0xFFFFFFFF));
+#endif
     } else if (virtio_device_mode == 3 && virtio_pci_common_cap != 0) {
         /* Modern PCI mode - write to Common capability */
         /* 0x08 = DriverFeaturesSel, 0x0C = DriverFeatures */
@@ -471,7 +487,9 @@ void virtio_feature_set(struct virtio_dev *vdev) {
         virtio_pci_modern_write32(virtio_pci_common_cap, 0x0C, (uint32_t)(vdev->features & 0xFFFFFFFF));
         virtio_pci_modern_write32(virtio_pci_common_cap, 0x08, 1); /* Select high 32 bits */
         virtio_pci_modern_write32(virtio_pci_common_cap, 0x0C, (uint32_t)(vdev->features >> 32));
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Features negotiated (modern PCI): 0x%llx\n", (unsigned long long)vdev->features);
+#endif
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
         /* Modern MMIO mode - write to MMIO registers */
         /* First write low 32 bits (select 0) */
@@ -484,7 +502,9 @@ void virtio_feature_set(struct virtio_dev *vdev) {
         uint32_t features_high = (uint32_t)(vdev->features >> 32);
         virtio_mmio_write32(VIRTIO_MMIO_DRIVER_FEATURES, features_high);
         
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Features negotiated (MMIO): 0x%llx\n", (unsigned long long)vdev->features);
+#endif
     }
 }
 
@@ -499,6 +519,7 @@ void virtio_dev_status_update(struct virtio_dev *vdev, __u8 status) {
         virtio_pci_legacy_write8(VIRTIO_PCI_STATUS, status);
         
         /* Log status changes */
+#ifdef ENABLE_LOGGING
         if (status & VIRTIO_CONFIG_STATUS_DRIVER_OK) {
             uk_pr_info("virtio: Device status set to DRIVER_OK (legacy PCI 0x%x)\n", virtio_pci_legacy_base);
             uk_pr_info("virtio: QEMU should now be able to forward packets to the guest\n");
@@ -509,18 +530,23 @@ void virtio_dev_status_update(struct virtio_dev *vdev, __u8 status) {
         } else if (status & VIRTIO_CONFIG_STATUS_ACK) {
             uk_pr_info("virtio: Device status: ACK (0x%x)\n", status);
         }
+#endif
         
         /* Verify status was written correctly */
         uint8_t status_read = virtio_pci_legacy_read8(VIRTIO_PCI_STATUS);
         if (status_read != status) {
+#ifdef ENABLE_LOGGING
             uk_pr_warn("virtio: Status write mismatch: wrote 0x%x, read 0x%x\n", status, status_read);
+#endif
         }
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
         /* Modern MMIO mode - write to MMIO */
         virtio_mmio_write8(VIRTIO_MMIO_STATUS, status);
         if (status & VIRTIO_CONFIG_STATUS_DRIVER_OK) {
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio: Device status set to DRIVER_OK (MMIO 0x%x)\n", virtio_mmio_base);
             uk_pr_info("virtio: QEMU should now be able to forward packets to the guest\n");
+#endif
         }
     }
 }
@@ -608,8 +634,10 @@ int virtio_find_vqs(struct virtio_dev *vdev, int nvqs, __u16 *desc_sizes) {
 static int try_modern_pci_mode(void) {
     extern uint8_t pci_find_capability(uint8_t bus, uint8_t device, uint8_t function, uint8_t cap_id);
     
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Attempting to detect modern PCI mode...\n");
     console_puts_serial("[VIO] Attempting modern PCI detection...\n");
+#endif
     
     /* Store PCI coordinates for modern PCI access */
     virtio_pci_bus_num = virtio_pci_bus;
@@ -618,16 +646,23 @@ static int try_modern_pci_mode(void) {
     
     /* Check if device supports capabilities list */
     uint16_t status = pci_config_read16(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0x04);
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: PCI status register = 0x%x (capabilities bit = %s)\n",
                status, (status & 0x10) ? "set" : "not set");
+#endif
     if (!(status & 0x10)) {
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: Device does not support PCI capabilities list (status=0x%x)\n", status);
+#endif
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VIO] Device does not support capabilities list\n");
+#endif
         return 0;
     }
     
     /* Get capability list pointer */
     uint8_t cap_list_ptr = pci_config_read8(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAPABILITY_LIST);
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Capability list pointer = 0x%x\n", cap_list_ptr);
     console_puts_serial("[VIO] Capability list pointer = 0x");
     if (cap_list_ptr == 0) {
@@ -643,40 +678,63 @@ static int try_modern_pci_mode(void) {
         console_puts_serial(hex);
     }
     console_puts_serial("\n");
+#endif
     
     if (cap_list_ptr == 0 || cap_list_ptr == 0xFF) {
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: No capability list (pointer = 0x%x)\n", cap_list_ptr);
         console_puts_serial("[VIO] No capability list found\n");
+#endif
         return 0;
     }
     
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Device supports capabilities list, scanning...\n");
     console_puts_serial("[VIO] Scanning capabilities...\n");
+#endif
     
     /* Find Virtio PCI capabilities */
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Searching for Common capability (ID=0x%x)...\n", PCI_CAP_ID_VIRTIO_PCI_COMMON);
+#endif
     virtio_pci_common_cap = pci_find_capability(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAP_ID_VIRTIO_PCI_COMMON);
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Common capability search result: 0x%x\n", virtio_pci_common_cap);
+#endif
     if (virtio_pci_common_cap == 0) {
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: Modern PCI Common capability not found - device may be legacy-only\n");
+#endif
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VIO] Common capability not found - using legacy mode\n");
+#endif
         return 0;
     }
     
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Searching for Notify capability (ID=0x%x)...\n", PCI_CAP_ID_VIRTIO_PCI_NOTIFY);
+#endif
     virtio_pci_notify_cap = pci_find_capability(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAP_ID_VIRTIO_PCI_NOTIFY);
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Notify capability search result: 0x%x\n", virtio_pci_notify_cap);
+#endif
     if (virtio_pci_notify_cap == 0) {
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: Modern PCI Notify capability not found\n");
+#endif
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VIO] Notify capability not found\n");
+#endif
         return 0;
     }
     
     virtio_pci_isr_cap = pci_find_capability(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAP_ID_VIRTIO_PCI_ISR);
     virtio_pci_device_cap = pci_find_capability(virtio_pci_bus, virtio_pci_device, virtio_pci_function, PCI_CAP_ID_VIRTIO_PCI_DEVICE);
     
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Found modern PCI capabilities: Common=0x%x, Notify=0x%x, ISR=0x%x, Device=0x%x\n",
                virtio_pci_common_cap, virtio_pci_notify_cap, virtio_pci_isr_cap, virtio_pci_device_cap);
+#endif
     
     /* Read notify offset multiplier from notify capability (offset 4) */
     uint32_t notify_cap_data = pci_config_read(virtio_pci_bus, virtio_pci_device, virtio_pci_function, virtio_pci_notify_cap + 4);
@@ -685,7 +743,9 @@ static int try_modern_pci_mode(void) {
         virtio_pci_notify_offset_multiplier = 2; /* Default */
     }
     
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Notify offset multiplier = %u\n", virtio_pci_notify_offset_multiplier);
+#endif
     
         /* Try reading device features from Common capability to verify it works */
         /* Common capability structure offsets:
@@ -695,15 +755,21 @@ static int try_modern_pci_mode(void) {
         virtio_pci_modern_write32(virtio_pci_common_cap, 0x00, 0); /* Select low 32 bits */
         uint32_t features_low = virtio_pci_modern_read32(virtio_pci_common_cap, 0x04);
     
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Modern PCI features (low) = 0x%x\n", features_low);
+#endif
     
     if (features_low == 0xFFFFFFFF || features_low == 0) {
+#ifdef ENABLE_LOGGING
         uk_pr_warn("virtio_bus_init: Modern PCI features read invalid, may not work\n");
+#endif
         /* Still try it - features might be 0 */
     }
     
     virtio_device_mode = 3; /* Modern PCI mode */
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: Detected modern PCI mode\n");
+#endif
     return 1;
 }
 
@@ -724,6 +790,7 @@ static int try_legacy_pci_mode(void) {
         virtio_pci_legacy_base = base;
         virtio_bar_is_io_space = 0;
         
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: Trying legacy PCI mode (memory space), base = 0x%x\n", base);
         
         /* Try reading status register to verify it works */
@@ -733,12 +800,21 @@ static int try_legacy_pci_mode(void) {
         /* Try reading host features to verify device responds */
         uint32_t features = virtio_pci_legacy_read32(VIRTIO_PCI_HOST_FEATURES);
         uk_pr_info("virtio_bus_init: Legacy PCI features read = 0x%x\n", features);
+#else
+        /* Try reading status register to verify it works */
+        uint8_t status = virtio_pci_legacy_read8(VIRTIO_PCI_STATUS);
+        
+        /* Try reading host features to verify device responds */
+        uint32_t features = virtio_pci_legacy_read32(VIRTIO_PCI_HOST_FEATURES);
+#endif
         
         /* Accept if we get reasonable values (not all 0xFF or 0x00) */
         /* Even if features is 0, if status is reasonable, try using it */
         if (status != 0xFF || features != 0xFFFFFFFF) {
             virtio_device_mode = 1;
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Detected legacy PCI mode (memory space), features = 0x%x\n", features);
+#endif
             return 1;
         }
     } else {
@@ -747,6 +823,7 @@ static int try_legacy_pci_mode(void) {
         virtio_pci_legacy_base = base;
         virtio_bar_is_io_space = 1;
         
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: Trying legacy PCI mode (I/O space BAR), base = 0x%x\n", base);
         
         /* Try reading status register using I/O ports */
@@ -756,11 +833,20 @@ static int try_legacy_pci_mode(void) {
         /* Try reading host features using I/O ports */
         uint32_t features = virtio_pci_legacy_read32(VIRTIO_PCI_HOST_FEATURES);
         uk_pr_info("virtio_bus_init: Legacy PCI (I/O space) features read = 0x%x\n", features);
+#else
+        /* Try reading status register using I/O ports */
+        uint8_t status = virtio_pci_legacy_read8(VIRTIO_PCI_STATUS);
+        
+        /* Try reading host features using I/O ports */
+        uint32_t features = virtio_pci_legacy_read32(VIRTIO_PCI_HOST_FEATURES);
+#endif
         
         /* Accept if we get reasonable values */
         if (status != 0xFF || features != 0xFFFFFFFF) {
             virtio_device_mode = 1;
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Detected legacy PCI mode (I/O space), features = 0x%x\n", features);
+#endif
             return 1;
         }
     }
@@ -773,26 +859,34 @@ void virtio_bus_init(void) {
     static struct virtio_dev vdev;
     int i;
     
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: driver_count = %d\n", driver_count);
     uk_pr_info("virtio_bus_init: Scanning PCI bus for virtio devices...\n");
     uk_pr_info("virtio_bus_init: Note: virtio only works in virtualized environments (QEMU, etc.)\n");
     uk_pr_info("virtio_bus_init: On real hardware, this will fail gracefully and continue without networking\n");
+#endif
     
     /* Discover PCI virtio-net device */
     /* This is safe on real hardware - it just scans PCI config space */
     /* Non-existent devices return 0xFFFF, so the scan completes quickly */
     if (pci_find_virtio_net(&virtio_pci_bus, &virtio_pci_device, &virtio_pci_function) == 0) {
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: Found virtio device - this is a virtualized environment\n");
+#endif
         virtio_pci_found = 1;
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: Found virtio-net PCI device at %02x:%02x.%x\n",
                    virtio_pci_bus, virtio_pci_device, virtio_pci_function);
+#endif
         
         /* Enable PCI device (set command register bit 0 = I/O space, bit 1 = memory space) */
         uint16_t command = pci_config_read16(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0x04);
         pci_config_write16(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0x04, command | 0x07);
         /* Bits: 0=I/O space, 1=Memory space, 2=Bus master */
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: Enabled PCI device (command was 0x%x, now 0x%x)\n",
                    command, command | 0x07);
+#endif
         
         /* Small delay to allow device to initialize after enabling */
         for (volatile int i = 0; i < 1000; i++) {
@@ -802,7 +896,9 @@ void virtio_bus_init(void) {
         /* CRITICAL: For QEMU 10.2.0, try modern PCI mode FIRST */
         /* Modern PCI uses capability structures and should work better than legacy I/O space */
         if (try_modern_pci_mode()) {
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Using modern PCI mode (preferred for QEMU 10.2.0)\n");
+#endif
             /* Reset device first (write 0 to status via Common capability) */
             virtio_pci_modern_write8(virtio_pci_common_cap, 0x14, 0); /* Status offset in Common cap */
             
@@ -816,14 +912,20 @@ void virtio_bus_init(void) {
             
             /* Verify ACK was written */
             uint8_t status = virtio_pci_modern_read8(virtio_pci_common_cap, 0x14);
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Modern PCI status after ACK = 0x%x\n", status);
+#endif
             
             /* Try reading features again after initialization */
             virtio_pci_modern_write32(virtio_pci_common_cap, 0x00, 0); /* Select low 32 bits */
             uint32_t features = virtio_pci_modern_read32(virtio_pci_common_cap, 0x04);
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Modern PCI features after init = 0x%x\n", features);
+#endif
         } else if (try_legacy_pci_mode()) {
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Using legacy PCI mode\n");
+#endif
             /* Reset device first (write 0 to status) */
             virtio_pci_legacy_write8(VIRTIO_PCI_STATUS, 0);
             
@@ -834,65 +936,87 @@ void virtio_bus_init(void) {
             
             /* Verify reset worked */
             uint8_t status = virtio_pci_legacy_read8(VIRTIO_PCI_STATUS);
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Device status after reset = 0x%x\n", status);
+#endif
             
             /* Set ACK status - device found */
             virtio_pci_legacy_write8(VIRTIO_PCI_STATUS, VIRTIO_CONFIG_STATUS_ACK);
             
             /* Verify ACK was written */
             status = virtio_pci_legacy_read8(VIRTIO_PCI_STATUS);
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Device status after ACK = 0x%x\n", status);
+#endif
             
             /* Try reading features again after initialization */
             uint32_t features = virtio_pci_legacy_read32(VIRTIO_PCI_HOST_FEATURES);
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Device features after init = 0x%x\n", features);
+#endif
         } else {
             /* Try modern MMIO mode (only for memory space BARs) */
             uint32_t bar0 = pci_read_bar(virtio_pci_bus, virtio_pci_device, virtio_pci_function, 0);
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: Raw BAR0 value = 0x%x\n", bar0);
+#endif
             
             if (bar0 != 0 && bar0 != 0xFFFFFFFF && (bar0 & 0x1) == 0) {
                 /* Memory space BAR - use MMIO layout */
                 virtio_mmio_base = bar0 & ~0xF;
+#ifdef ENABLE_LOGGING
                 uk_pr_info("virtio_bus_init: MMIO BAR0 = 0x%x\n", virtio_mmio_base);
+#endif
                 
                 /* Verify MMIO access by checking MagicValue */
                 uint32_t magic = virtio_mmio_read32(VIRTIO_MMIO_MAGIC_VALUE);
                 uint32_t version = virtio_mmio_read32(VIRTIO_MMIO_VERSION);
                 uint32_t device_id = virtio_mmio_read32(VIRTIO_MMIO_DEVICE_ID);
                 
+#ifdef ENABLE_LOGGING
                 uk_pr_info("virtio_bus_init: MMIO probe - MagicValue=0x%x (expected 0x74726976), Version=0x%x, DeviceID=0x%x\n",
                            magic, version, device_id);
+#endif
                 
                 if (magic == 0x74726976) {
                     virtio_device_mode = 2; /* Modern MMIO mode */
+#ifdef ENABLE_LOGGING
                     uk_pr_info("virtio_bus_init: Detected modern MMIO mode\n");
+#endif
                     
                     /* Reset device */
                     virtio_mmio_write8(VIRTIO_MMIO_STATUS, 0);
                     /* Set ACK status */
                     virtio_mmio_write8(VIRTIO_MMIO_STATUS, VIRTIO_CONFIG_STATUS_ACK);
                 } else {
+#ifdef ENABLE_LOGGING
                     uk_pr_warn("virtio_bus_init: MMIO MagicValue mismatch, device may not be accessible\n");
+#endif
                     virtio_mmio_base = 0;
                     virtio_device_mode = 0;
                 }
             } else if (bar0 != 0 && bar0 != 0xFFFFFFFF) {
                 /* I/O space BAR - fall back to legacy mode even if initial detection failed */
                 /* This handles the case where BAR0 is I/O space but legacy detection didn't work */
+#ifdef ENABLE_LOGGING
                 uk_pr_info("virtio_bus_init: BAR0 is I/O space (0x%x), forcing legacy PCI mode\n", bar0);
+#endif
                 uint32_t base = bar0 & ~0x3;
                 virtio_pci_legacy_base = base;
                 virtio_bar_is_io_space = 1;
                 virtio_device_mode = 1;
+#ifdef ENABLE_LOGGING
                 uk_pr_info("virtio_bus_init: Using legacy PCI mode with I/O space BAR\n");
+#endif
                 
                 /* Reset device */
                 virtio_pci_legacy_write8(VIRTIO_PCI_STATUS, 0);
                 /* Set ACK status */
                 virtio_pci_legacy_write8(VIRTIO_PCI_STATUS, VIRTIO_CONFIG_STATUS_ACK);
             } else {
+#ifdef ENABLE_LOGGING
                 uk_pr_warn("virtio_bus_init: Invalid BAR0 (0x%x), cannot initialize device\n", bar0);
+#endif
                 virtio_mmio_base = 0;
                 virtio_device_mode = 0;
             }
@@ -901,7 +1025,9 @@ void virtio_bus_init(void) {
         virtio_pci_found = 0;
         virtio_mmio_base = 0;
         virtio_device_mode = 0;
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: virtio-net PCI device not found (using stub mode)\n");
+#endif
     }
     
     /* Initialize virtio device structure */
@@ -915,32 +1041,46 @@ void virtio_bus_init(void) {
         const struct virtio_dev_id *id;
         
         if (!drv || !drv->dev_ids || !drv->add_dev) {
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: driver %d invalid\n", i);
+#endif
             continue;
         }
         
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio_bus_init: checking driver %d\n", i);
+#endif
         
         /* Check if driver matches VIRTIO_ID_NET */
         for (id = drv->dev_ids; id->device_id != VIRTIO_ID_INVALID; id++) {
+#ifdef ENABLE_LOGGING
             uk_pr_info("virtio_bus_init: driver device_id = %d\n", id->device_id);
+#endif
             if (id->device_id == VIRTIO_ID_NET) {
+#ifdef ENABLE_LOGGING
                 uk_pr_info("virtio_bus_init: found virtio-net driver, initializing\n");
+#endif
                 
                 /* Initialize driver if needed */
                 if (drv->init)
                     drv->init(NULL);
                 
                 /* Call add_dev to register the device */
+#ifdef ENABLE_LOGGING
                 uk_pr_info("virtio_bus_init: calling add_dev\n");
+#endif
                 drv->add_dev(&vdev);
+#ifdef ENABLE_LOGGING
                 uk_pr_info("virtio_bus_init: add_dev returned\n");
+#endif
                 break;
             }
         }
     }
     
+#ifdef ENABLE_LOGGING
     uk_pr_info("virtio_bus_init: done\n");
+#endif
 }
 
 /* Register virtqueue address with QEMU */
@@ -949,7 +1089,9 @@ void virtio_bus_init(void) {
 void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id, 
                            void *desc_addr, void *avail_addr, void *used_addr, __u16 queue_size) {
     if (!virtio_pci_found) {
+#ifdef ENABLE_LOGGING
         uk_pr_err("virtio: Cannot register queue - PCI device not found\n");
+#endif
         return;
     }
     
@@ -974,16 +1116,22 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         
         /* Read maximum queue size */
         uint16_t queue_num_max = virtio_pci_modern_read16(virtio_pci_common_cap, 0x1A);
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Queue %u (modern PCI): QueueNumMax = 0x%x (%u)\n", queue_id, queue_num_max, queue_num_max);
+#endif
         
         if (queue_num_max == 0) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("virtio: Queue %u is not available (QueueNumMax = 0)\n", queue_id);
+#endif
             return;
         }
         
         if (queue_size > queue_num_max) {
+#ifdef ENABLE_LOGGING
             uk_pr_warn("virtio: Queue %u size %u exceeds maximum %u, using %u\n",
                        queue_id, queue_size, queue_num_max, queue_num_max);
+#endif
             queue_size = queue_num_max;
         }
         
@@ -1015,26 +1163,31 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         
         /* Verify queue is ready */
         uint16_t ready = virtio_pci_modern_read16(virtio_pci_common_cap, 0x1E);
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Queue %u (modern PCI) registered: desc=0x%lx, avail=0x%lx, used=0x%lx, ready=%u\n",
                    queue_id, (unsigned long)desc_phys, (unsigned long)avail_phys, (unsigned long)used_phys, ready);
         
         if (ready != 1) {
             uk_pr_warn("virtio: Queue %u ready bit is %u, expected 1\n", queue_id, ready);
         }
+#endif
     } else if (virtio_device_mode == 1) {
         /* Legacy PCI mode - use QUEUE_PFN (page frame number) */
         /* Select the queue */
         virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
+        /* Small delay for I/O port write to be visible to hardware */
         asm volatile("mfence" ::: "memory");
-        
-        /* Small delay to ensure queue selection is processed */
-        volatile int sel_delay_init = 100;
-        while (sel_delay_init-- > 0);
+        /* Minimal delay for hardware I/O port operations (required for QEMU) */
+        {
+            volatile int io_delay = 10;
+            while (io_delay-- > 0);
+        }
         
         /* Read queue size */
         uint16_t queue_num = virtio_pci_legacy_read16(VIRTIO_PCI_QUEUE_NUM);
         
         /* Log queue number with serial console for debugging */
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] Queue registration: queue_id=");
         if (queue_id == 0) {
             console_puts_serial("0");
@@ -1076,10 +1229,11 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             console_puts_serial(qnum_str);
         }
         console_puts_serial("\n");
-        
         uk_pr_info("virtio: Queue %u: QueueNum = 0x%x (%u)\n", queue_id, queue_num, queue_num);
+#endif
         
         if (queue_num == 0) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] ERROR: Queue ");
             if (queue_id == 0) {
                 console_puts_serial("0");
@@ -1102,12 +1256,15 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             }
             console_puts_serial(" is not available (QueueNum = 0), cannot register!\n");
             uk_pr_err("virtio: Queue %u is not available (QueueNum = 0)\n", queue_id);
+#endif
             return;
         }
         
         if (queue_size > queue_num) {
+#ifdef ENABLE_LOGGING
             uk_pr_warn("virtio: Queue %u size %u exceeds maximum %u, using %u\n",
                        queue_id, queue_size, queue_num, queue_num);
+#endif
             queue_size = queue_num;
         }
         
@@ -1121,14 +1278,16 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         /* CRITICAL: Queue should already be selected from QueueNum read above, but re-select to be sure */
         virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
         asm volatile("mfence" ::: "memory");
-        
-        /* Small delay to ensure queue selection is processed */
-        volatile int sel_delay = 200;
-        while (sel_delay-- > 0);
+        /* Minimal delay for hardware I/O port operations (required for QEMU) */
+        {
+            volatile int io_delay = 10;
+            while (io_delay-- > 0);
+        }
         
         /* Verify queue is still selected by reading QueueNum again */
         uint16_t queue_num_verify = virtio_pci_legacy_read16(VIRTIO_PCI_QUEUE_NUM);
         if (queue_num_verify != queue_num) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] WARNING: Queue selection lost! QueueNum changed from ");
             /* Log queue_num */
             if (queue_num == 0) {
@@ -1172,13 +1331,18 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
                 console_puts_serial(qnum_str);
             }
             console_puts_serial(", re-selecting queue...\n");
+#endif
             /* Re-select queue */
             virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
             asm volatile("mfence" ::: "memory");
-            sel_delay = 200;
-            while (sel_delay-- > 0);
+            /* Minimal delay for hardware I/O port operations (required for QEMU) */
+            {
+                volatile int io_delay = 10;
+                while (io_delay-- > 0);
+            }
         }
         
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] Writing PFN=0x");
         /* Convert pfn to hex */
         if (pfn == 0) {
@@ -1215,25 +1379,33 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             console_puts_serial(qid_str);
         }
         console_puts_serial("\n");
+#endif
         
         virtio_pci_legacy_write32(VIRTIO_PCI_QUEUE_PFN, pfn);
         
         /* Full memory barrier to ensure PFN write is visible to QEMU */
         asm volatile("mfence" ::: "memory");
         
-        /* Small delay to let QEMU process the PFN write */
-        volatile int pfn_delay = 300;
-        while (pfn_delay-- > 0);
+        /* Minimal delay for hardware I/O port operations (required for QEMU) */
+        asm volatile("mfence" ::: "memory");
+        {
+            volatile int io_delay = 10;
+            while (io_delay-- > 0);
+        }
         
         /* Re-select queue before reading PFN back (queue selection might have been lost) */
         virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
         asm volatile("mfence" ::: "memory");
-        sel_delay = 200;
-        while (sel_delay-- > 0);
+        /* Minimal delay for hardware I/O port operations (required for QEMU) */
+        {
+            volatile int io_delay = 10;
+            while (io_delay-- > 0);
+        }
         
         /* Verify queue is activated by reading PFN back */
         uint32_t pfn_read = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
         
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] Read back PFN=0x");
         /* Convert pfn_read to hex */
         if (pfn_read == 0) {
@@ -1270,6 +1442,7 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             console_puts_serial(qid_str);
         }
         console_puts_serial("\n");
+#endif
         
         /* CRITICAL: Verify descriptor address is page-aligned for legacy PCI */
         /* QEMU uses PFN * 4096 to access descriptor table, so it must be page-aligned */
@@ -1277,6 +1450,7 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         int is_page_aligned = (page_offset == 0);
         
         /* Use console_puts_serial for critical diagnostics */
+#ifdef ENABLE_LOGGING
         console_puts_serial("[VQ] Queue registration (legacy PCI): queue_id=");
         /* Convert queue_id to string */
         if (queue_id == 0) {
@@ -1356,6 +1530,7 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             pfn_read_hex[pos] = '\0';
             console_puts_serial(pfn_read_hex);
         }
+#endif
         
         /* CRITICAL: Log calculated available and used ring addresses for QEMU */
         /* In legacy PCI virtio, QEMU calculates ring addresses from descriptor address */
@@ -1372,6 +1547,7 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         
         /* Verify queue_size matches queue_num - if not, there will be an address mismatch! */
         if (queue_size != queue_num) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] CRITICAL WARNING: queue_size (");
             /* Log queue_size */
             if (queue_size == 0) {
@@ -1417,8 +1593,16 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             console_puts_serial(")! QEMU may calculate wrong addresses!\n");
             uk_pr_err("virtio: Queue %u size mismatch! queue_size=%u, QueueNum=%u. QEMU may calculate wrong ring addresses!\n",
                       queue_id, queue_size, queue_num);
+#endif
         }
         
+        /* CRITICAL: Verify calculated addresses match actual addresses */
+        /* In legacy PCI, we only pass desc_addr, but we should verify our calculation is correct */
+        /* These variables are needed outside the logging block for the if statements below */
+        uintptr_t avail_actual = (uintptr_t)avail_addr;
+        uintptr_t used_actual = (uintptr_t)used_addr;
+        
+#ifdef ENABLE_LOGGING
         console_puts_serial(", avail_calc=0x");
         char avail_hex[16];
         val = avail_calc;
@@ -1440,11 +1624,6 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         }
         used_hex[pos] = '\0';
         console_puts_serial(used_hex);
-        
-        /* CRITICAL: Verify calculated addresses match actual addresses */
-        /* In legacy PCI, we only pass desc_addr, but we should verify our calculation is correct */
-        uintptr_t avail_actual = (uintptr_t)avail_addr;
-        uintptr_t used_actual = (uintptr_t)used_addr;
         
         console_puts_serial(", avail_actual=0x");
         char avail_act_hex[16];
@@ -1468,9 +1647,11 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         used_act_hex[pos] = '\0';
         console_puts_serial(used_act_hex);
         console_puts_serial("\n");
+#endif
         
         /* Verify addresses match - if they don't, QEMU will calculate wrong addresses! */
         if (avail_calc != avail_actual) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] CRITICAL ERROR: Available ring address mismatch! QEMU will use wrong address!\n");
             console_puts_serial("[VQ]   Calculated (what QEMU will use): 0x");
             console_puts_serial(avail_hex);
@@ -1478,11 +1659,15 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             console_puts_serial("[VQ]   Actual (what we have): 0x");
             console_puts_serial(avail_act_hex);
             console_puts_serial("\n");
+#endif
+#ifdef ENABLE_LOGGING
             uk_pr_err("virtio: Available ring address mismatch! QEMU calculated 0x%lx, actual 0x%lx\n",
                       avail_calc, avail_actual);
+#endif
         }
         
         if (used_calc != used_actual) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] CRITICAL ERROR: Used ring address mismatch! QEMU will use wrong address!\n");
             console_puts_serial("[VQ]   Calculated (what QEMU will use): 0x");
             console_puts_serial(used_hex);
@@ -1492,10 +1677,12 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             console_puts_serial("\n");
             uk_pr_err("virtio: Used ring address mismatch! QEMU calculated 0x%lx, actual 0x%lx\n",
                       used_calc, used_actual);
+#endif
         }
         
         /* CRITICAL: Verify PFN was written correctly */
         if (pfn_read != pfn) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] CRITICAL ERROR: PFN write failed! Wrote 0x");
             char pfn_write_hex[16];
             val = pfn;
@@ -1523,23 +1710,36 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             console_puts_serial("\n");
             uk_pr_err("virtio: Queue %u PFN write failed! Wrote 0x%x, read back 0x%x\n",
                       queue_id, pfn, pfn_read);
+#endif
             
             /* Try one more time with explicit queue selection */
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] Retrying PFN write with explicit queue selection...\n");
+#endif
             virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
             asm volatile("mfence" ::: "memory");
-            sel_delay = 200;
-            while (sel_delay-- > 0);
+            /* Minimal delay for hardware I/O port operations (required for QEMU) */
+            {
+                volatile int io_delay = 10;
+                while (io_delay-- > 0);
+            }
             virtio_pci_legacy_write32(VIRTIO_PCI_QUEUE_PFN, pfn);
             asm volatile("mfence" ::: "memory");
-            pfn_delay = 300;
-            while (pfn_delay-- > 0);
+            /* Minimal delay for hardware I/O port operations (required for QEMU) */
+            {
+                volatile int io_delay = 10;
+                while (io_delay-- > 0);
+            }
             virtio_pci_legacy_write16(VIRTIO_PCI_QUEUE_SEL, queue_id);
             asm volatile("mfence" ::: "memory");
-            sel_delay = 200;
-            while (sel_delay-- > 0);
+            /* Minimal delay for hardware I/O port operations (required for QEMU) */
+            {
+                volatile int io_delay = 10;
+                while (io_delay-- > 0);
+            }
             pfn_read = virtio_pci_legacy_read32(VIRTIO_PCI_QUEUE_PFN);
             if (pfn_read == pfn) {
+#ifdef ENABLE_LOGGING
                 console_puts_serial("[VQ] Retry succeeded! PFN now correctly set to 0x");
                 char pfn_retry_hex[16];
                 val = pfn_read;
@@ -1551,7 +1751,9 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
                 pfn_retry_hex[pos] = '\0';
                 console_puts_serial(pfn_retry_hex);
                 console_puts_serial("\n");
+#endif
             } else {
+#ifdef ENABLE_LOGGING
                 console_puts_serial("[VQ] Retry failed! PFN still 0x");
                 if (pfn_read == 0) {
                     console_puts_serial("0");
@@ -1567,16 +1769,18 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
                     console_puts_serial(pfn_retry_hex);
                 }
                 console_puts_serial("\n");
+#endif
             }
         }
         
         if (!is_page_aligned) {
+#ifdef ENABLE_LOGGING
             console_puts_serial("[VQ] CRITICAL ERROR: Descriptor address is NOT page-aligned!\n");
             console_puts_serial("[VQ] QEMU will read from wrong address: PFN*4096 = 0x");
             uint32_t qemu_read_addr = pfn * 4096;
             char qemu_addr_hex[16];
-            val = qemu_read_addr;
-            pos = 0;
+            uint64_t val = qemu_read_addr;
+            int pos = 0;
             for (int i = 7; i >= 0; i--) {
                 uint8_t nibble = (val >> (i * 4)) & 0xF;
                 qemu_addr_hex[pos++] = (nibble < 10) ? ('0' + nibble) : ('a' + nibble - 10);
@@ -1593,23 +1797,31 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             qemu_addr_hex[pos] = '\0';
             console_puts_serial(qemu_addr_hex);
             console_puts_serial(" bytes)\n");
+#endif
         }
         
         /* Also log with uk_pr_info for compatibility */
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Registered queue %u (legacy): desc at %p (phys 0x%lx), PFN 0x%x (read back 0x%x), size %u, page_aligned=%s\n",
                    queue_id, desc_addr, desc_phys, pfn, pfn_read, queue_size, is_page_aligned ? "YES" : "NO");
+#endif
     } else if (virtio_device_mode == 2 && virtio_mmio_base != 0) {
         /* Modern MMIO mode */
         /* Select the queue */
         virtio_mmio_write32(VIRTIO_MMIO_QUEUE_SEL, queue_id);
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Selected queue %u, reading QueueNumMax from MMIO offset 0x%x\n",
                    queue_id, VIRTIO_MMIO_QUEUE_NUM_MAX);
+#endif
         
         /* Check maximum queue size */
         uint32_t queue_num_max = virtio_mmio_read32(VIRTIO_MMIO_QUEUE_NUM_MAX);
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Queue %u: QueueNumMax = 0x%x (%u)\n", queue_id, queue_num_max, queue_num_max);
+#endif
         
         if (queue_num_max == 0) {
+#ifdef ENABLE_LOGGING
             uk_pr_err("virtio: Queue %u is not available (QueueNumMax = 0)\n", queue_id);
             uk_pr_err("virtio: MMIO base = 0x%x, offset = 0x%x, full address = 0x%x\n",
                       virtio_mmio_base, VIRTIO_MMIO_QUEUE_NUM_MAX, virtio_mmio_base + VIRTIO_MMIO_QUEUE_NUM_MAX);
@@ -1618,11 +1830,14 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
             uint32_t magic_check = virtio_mmio_read32(VIRTIO_MMIO_MAGIC_VALUE);
             uk_pr_err("virtio: MagicValue check: read 0x%x from offset 0x%x (expected 0x74726976)\n",
                       magic_check, VIRTIO_MMIO_MAGIC_VALUE);
+#endif
             return;
         }
         if (queue_size > queue_num_max) {
+#ifdef ENABLE_LOGGING
             uk_pr_warn("virtio: Queue %u size %u exceeds maximum %u, using %u\n",
                        queue_id, queue_size, queue_num_max, queue_num_max);
+#endif
             queue_size = queue_num_max;
         }
         
@@ -1647,12 +1862,16 @@ void virtio_register_queue(struct virtio_dev *vdev, __u16 queue_id,
         /* Mark queue as ready */
         virtio_mmio_write32(VIRTIO_MMIO_QUEUE_READY, 1);
         
+#ifdef ENABLE_LOGGING
         uk_pr_info("virtio: Registered queue %u (MMIO): size %u via MMIO 0x%x\n",
                    queue_id, queue_size, virtio_mmio_base);
         uk_pr_info("virtio: Queue %u addresses: desc=0x%lx, avail=0x%lx, used=0x%lx\n",
                    queue_id, desc_phys, avail_phys, used_phys);
+#endif
     } else {
+#ifdef ENABLE_LOGGING
         uk_pr_err("virtio: Cannot register queue - device mode not initialized\n");
+#endif
     }
 }
 

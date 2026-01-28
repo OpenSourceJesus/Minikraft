@@ -40,8 +40,10 @@ void pic_init(void) {
     outb(PIC1_DATA, a1);
     outb(PIC2_DATA, a2);
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("[PIC] Programmable Interrupt Controller initialized\n");
     console_puts_serial("[PIC] IRQs remapped to interrupts 32-47\n");
+#endif
 }
 
 void pic_enable_irq(uint8_t irq) {

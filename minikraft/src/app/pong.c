@@ -294,30 +294,38 @@ static void game_update(void)
 
 // void app_main(void) {
 void pong_main(void) {
+#ifdef ENABLE_LOGGING
     console_puts_serial("\n");
     console_puts_serial("========================================\n");
     console_puts_serial("MiniKraft Pong Game\n");
     console_puts_serial("========================================\n\n");
     console_puts_serial("Initializing VGA graphics...\n");
+#endif
     
     /* Initialize VGA graphics */
     vga_init();
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("Initializing keyboard...\n");
+#endif
     
     /* Initialize keyboard */
     keyboard_init();
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("Initializing mouse...\n");
+#endif
     
     /* Initialize mouse */
     mouse_init();
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("Starting game...\n");
     console_puts_serial("Controls:\n");
     console_puts_serial("  Left player: Mouse Y position (or W/S keys)\n");
     console_puts_serial("  Right player: Up arrow (up), Down arrow (down)\n");
     console_puts_serial("  ESC to exit (if implemented)\n\n");
+#endif
     
     /* Initialize game */
     game_init();
@@ -382,5 +390,7 @@ void pong_main(void) {
         }
     }
     
+#ifdef ENABLE_LOGGING
     console_puts_serial("Game ended.\n");
+#endif
 }

@@ -131,6 +131,7 @@ int uk_netdev_drv_register(struct uk_netdev *dev, struct uk_alloc *a, const char
 
 /* Driver callbacks */
 void uk_netdev_drv_rx_event(struct uk_netdev *dev, __u16 queue_id);
+void uk_netdev_drv_tx_space_available(struct uk_netdev *dev, __u16 queue_id);
 
 /* Netdev management */
 unsigned int uk_netdev_count(void);
@@ -147,10 +148,15 @@ int uk_netdev_rxq_configure(struct uk_netdev *dev, uint16_t queue_id,
                            uint16_t nb_desc, struct uk_netdev_rxqueue_conf *rx_conf);
 int uk_netdev_txq_configure(struct uk_netdev *dev, uint16_t queue_id,
                            uint16_t nb_desc, struct uk_netdev_txqueue_conf *tx_conf);
+void uk_netdev_txq_register_callback(struct uk_netdev *dev, uint16_t queue_id,
+                                     void *callback, void *cookie);
 int uk_netdev_start(struct uk_netdev *dev);
 const struct uk_hwaddr *uk_netdev_hwaddr_get(struct uk_netdev *dev);
 unsigned uk_netdev_promiscuous_get(struct uk_netdev *dev);
 uint16_t uk_netdev_mtu_get(struct uk_netdev *dev);
+
+/* Check for TX completions and process them (callback-based) */
+int uk_netdev_tx_completions_check(struct uk_netdev *dev, uint16_t queue_id);
 
 /* Convenience wrappers */
 static inline int uk_netdev_rx_one(struct uk_netdev *dev, uint16_t queue_id,

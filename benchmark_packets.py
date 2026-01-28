@@ -128,7 +128,7 @@ def wait_for_qemu(max_wait=10):
     print("  Waiting for QEMU to start...")
     time.sleep(max_wait)
 
-def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port, delay, timeout, minikraft_path=None):
+def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port, delay, timeout, minikraft_path=None, enable_logging=False):
     """Run benchmark for a specific configuration."""
     print(f"\n{'='*70}")
     print(f"Benchmarking: {config_name}")
@@ -146,6 +146,8 @@ def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port,
             cmd.append('--minikraft')
             if minikraft_path:
                 cmd.extend(['--minikraft-path', minikraft_path])
+            if enable_logging:
+                cmd.append('--enable-logging')
         cmd.extend(['@test_echo_server.c', '--packets', str(num_packets),
                    '--delay', str(delay), '--timeout', str(timeout), '--verbose'])
         
@@ -439,6 +441,8 @@ def main():
                        help=f'Output file for plot (default: {DEFAULT_OUTPUT})')
     parser.add_argument('--minikraft-path', type=str, default=None,
                        help='Path to custom minikraft executable (skips build)')
+    parser.add_argument('--enable-logging', '--log', action='store_true',
+                       help='Enable logging in minikraft (adds -DENABLE_LOGGING compiler flag)')
     
     args = parser.parse_args()
     
@@ -479,7 +483,8 @@ def main():
         port=args.port,
         delay=args.delay,
         timeout=args.timeout,
-        minikraft_path=args.minikraft_path
+        minikraft_path=args.minikraft_path,
+        enable_logging=args.enable_logging
     )
     
     # Run benchmark for Regular Linux

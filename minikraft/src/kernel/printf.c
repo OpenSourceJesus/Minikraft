@@ -10,7 +10,9 @@ static void print_uint(unsigned int value, int base) {
     int pos = 0;
     
     if (value == 0) {
+#ifdef ENABLE_LOGGING
         console_putchar('0');
+#endif
         return;
     }
     
@@ -21,7 +23,9 @@ static void print_uint(unsigned int value, int base) {
     }
     
     while (pos > 0) {
+#ifdef ENABLE_LOGGING
         console_putchar(buf[--pos]);
+#endif
     }
 }
 
@@ -35,22 +39,33 @@ static void print_formatted(const char *fmt, va_list args, int to_serial) {
                 case 'i': {
                     int val = va_arg(args, int);
                     if (val < 0) {
-                        if (to_serial) console_putchar_serial('-');
-                        else console_putchar('-');
+                        if (to_serial) {
+#ifdef ENABLE_LOGGING
+                            console_putchar_serial('-');
+#endif
+                        } else {
+#ifdef ENABLE_LOGGING
+                            console_putchar('-');
+#endif
+                        }
                         val = -val;
                     }
                     if (to_serial) {
                         char buf[32];
                         int pos = 0;
                         if (val == 0) {
+#ifdef ENABLE_LOGGING
                             console_putchar_serial('0');
+#endif
                         } else {
                             while (val > 0) {
                                 buf[pos++] = '0' + (val % 10);
                                 val /= 10;
                             }
                             while (pos > 0) {
+#ifdef ENABLE_LOGGING
                                 console_putchar_serial(buf[--pos]);
+#endif
                             }
                         }
                     } else {
@@ -64,14 +79,18 @@ static void print_formatted(const char *fmt, va_list args, int to_serial) {
                         char buf[32];
                         int pos = 0;
                         if (val == 0) {
+#ifdef ENABLE_LOGGING
                             console_putchar_serial('0');
+#endif
                         } else {
                             while (val > 0) {
                                 buf[pos++] = '0' + (val % 10);
                                 val /= 10;
                             }
                             while (pos > 0) {
+#ifdef ENABLE_LOGGING
                                 console_putchar_serial(buf[--pos]);
+#endif
                             }
                         }
                     } else {
@@ -82,12 +101,18 @@ static void print_formatted(const char *fmt, va_list args, int to_serial) {
                 case 'x': {
                     unsigned int val = va_arg(args, unsigned int);
                     if (to_serial) {
+#ifdef ENABLE_LOGGING
                         console_putchar_serial('0');
+#endif
+#ifdef ENABLE_LOGGING
                         console_putchar_serial('x');
+#endif
                         char buf[32];
                         int pos = 0;
                         if (val == 0) {
+#ifdef ENABLE_LOGGING
                             console_putchar_serial('0');
+#endif
                         } else {
                             while (val > 0) {
                                 int digit = val % 16;
@@ -95,11 +120,15 @@ static void print_formatted(const char *fmt, va_list args, int to_serial) {
                                 val /= 16;
                             }
                             while (pos > 0) {
+#ifdef ENABLE_LOGGING
                                 console_putchar_serial(buf[--pos]);
+#endif
                             }
                         }
                     } else {
+#ifdef ENABLE_LOGGING
                         console_puts("0x");
+#endif
                         print_uint(val, 16);
                     }
                     break;
@@ -108,12 +137,18 @@ static void print_formatted(const char *fmt, va_list args, int to_serial) {
                     void *ptr = va_arg(args, void *);
                     uintptr_t val = (uintptr_t)ptr;
                     if (to_serial) {
+#ifdef ENABLE_LOGGING
                         console_putchar_serial('0');
+#endif
+#ifdef ENABLE_LOGGING
                         console_putchar_serial('x');
+#endif
                         char buf[32];
                         int pos = 0;
                         if (val == 0) {
+#ifdef ENABLE_LOGGING
                             console_putchar_serial('0');
+#endif
                         } else {
                             while (val > 0) {
                                 int digit = val % 16;
@@ -121,11 +156,15 @@ static void print_formatted(const char *fmt, va_list args, int to_serial) {
                                 val /= 16;
                             }
                             while (pos > 0) {
+#ifdef ENABLE_LOGGING
                                 console_putchar_serial(buf[--pos]);
+#endif
                             }
                         }
                     } else {
+#ifdef ENABLE_LOGGING
                         console_puts("0x");
+#endif
                         print_uint((unsigned long long)val, 16);
                     }
                     break;
@@ -133,42 +172,86 @@ static void print_formatted(const char *fmt, va_list args, int to_serial) {
                 case 's': {
                     const char *str = va_arg(args, const char *);
                     if (str) {
-                        if (to_serial) console_puts_serial(str);
-                        else console_puts(str);
+                        if (to_serial) {
+#ifdef ENABLE_LOGGING
+                            console_puts_serial(str);
+#endif
+                        } else {
+#ifdef ENABLE_LOGGING
+                            console_puts(str);
+#endif
+                        }
                     } else {
-                        if (to_serial) console_puts_serial("(null)");
-                        else console_puts("(null)");
+                        if (to_serial) {
+#ifdef ENABLE_LOGGING
+                            console_puts_serial("(null)");
+#endif
+                        } else {
+#ifdef ENABLE_LOGGING
+                            console_puts("(null)");
+#endif
+                        }
                     }
                     break;
                 }
                 case 'c': {
                     char c = va_arg(args, int);
-                    if (to_serial) console_putchar_serial(c);
-                    else console_putchar(c);
+                    if (to_serial) {
+#ifdef ENABLE_LOGGING
+                        console_putchar_serial(c);
+#endif
+                    } else {
+#ifdef ENABLE_LOGGING
+                        console_putchar(c);
+#endif
+                    }
                     break;
                 }
                 case '%':
-                    if (to_serial) console_putchar_serial('%');
-                    else console_putchar('%');
+                    if (to_serial) {
+#ifdef ENABLE_LOGGING
+                        console_putchar_serial('%');
+#endif
+                    } else {
+#ifdef ENABLE_LOGGING
+                        console_putchar('%');
+#endif
+                    }
                     break;
                 default:
                     if (to_serial) {
+#ifdef ENABLE_LOGGING
                         console_putchar_serial('%');
+#endif
+#ifdef ENABLE_LOGGING
                         console_putchar_serial(*fmt);
+#endif
                     } else {
+#ifdef ENABLE_LOGGING
                         console_putchar('%');
+#endif
+#ifdef ENABLE_LOGGING
                         console_putchar(*fmt);
+#endif
                     }
                     break;
             }
         } else {
-            if (to_serial) console_putchar_serial(*fmt);
-            else console_putchar(*fmt);
+            if (to_serial) {
+#ifdef ENABLE_LOGGING
+                console_putchar_serial(*fmt);
+#endif
+            } else {
+#ifdef ENABLE_LOGGING
+                console_putchar(*fmt);
+#endif
+            }
         }
         fmt++;
     }
 }
 
+#ifdef ENABLE_LOGGING
 void console_printf(const char *fmt, ...) {
     // va_list args_vga, args_serial;
     // va_start(args_vga, fmt);
@@ -182,4 +265,5 @@ void console_printf(const char *fmt, ...) {
     // va_end(args_serial);
     (void)fmt;
 }
+#endif
 
