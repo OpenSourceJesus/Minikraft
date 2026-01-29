@@ -55,75 +55,111 @@ void console_init(void) {
 }
 
 void console_putchar(char c) {
-    // if (c == '\n') {
-    //     cursor_x = 0;
-    //     cursor_y++;
-    //     if (cursor_y >= VGA_HEIGHT) {
-    //         /* Scroll */
-    //         for (int y = 0; y < VGA_HEIGHT - 1; y++) {
-    //             for (int x = 0; x < VGA_WIDTH; x++) {
-    //                 vga_buffer[y * VGA_WIDTH + x] = vga_buffer[(y + 1) * VGA_WIDTH + x];
-    //             }
-    //         }
-    //         /* Clear last line */
-    //         for (int x = 0; x < VGA_WIDTH; x++) {
-    //             vga_buffer[(VGA_HEIGHT - 1) * VGA_WIDTH + x] = (unsigned short)0x0F00 | ' ';
-    //         }
-    //         cursor_y = VGA_HEIGHT - 1;
-    //     }
-    // } else {
-    //     const int index = cursor_y * VGA_WIDTH + cursor_x;
-    //     vga_buffer[index] = (unsigned short)0x0F00 | c;
-    //     cursor_x++;
-    //     if (cursor_x >= VGA_WIDTH) {
-    //         cursor_x = 0;
-    //         cursor_y++;
-    //     }
-    // }
-    (void)c;
+#ifdef ENABLE_LOGGING
+if (c == '\n') {
+        cursor_x = 0;
+        cursor_y++;
+        if (cursor_y >= VGA_HEIGHT) {
+            /* Scroll */
+            for (int y = 0; y < VGA_HEIGHT - 1; y++) {
+                for (int x = 0; x < VGA_WIDTH; x++) {
+                    vga_buffer[y * VGA_WIDTH + x] = vga_buffer[(y + 1) * VGA_WIDTH + x];
+                }
+            }
+            /* Clear last line */
+            for (int x = 0; x < VGA_WIDTH; x++) {
+                vga_buffer[(VGA_HEIGHT - 1) * VGA_WIDTH + x] = (unsigned short)0x0F00 | ' ';
+            }
+            cursor_y = VGA_HEIGHT - 1;
+        }
+    } else {
+        const int index = cursor_y * VGA_WIDTH + cursor_x;
+        vga_buffer[index] = (unsigned short)0x0F00 | c;
+        cursor_x++;
+        if (cursor_x >= VGA_WIDTH) {
+            cursor_x = 0;
+            cursor_y++;
+        }
+    }
+#endif
 }
 
 void console_puts(const char *str) {
-    // while (*str) {
-    //     console_putchar(*str++);
-    // }
-    (void)str;
+#ifdef ENABLE_LOGGING
+while (*str) {
+        console_putchar(*str++);
+    }
+#endif
 }
 
 /* Also output to serial port for QEMU */
 void console_putchar_serial(char c) {
-    // /* Skip if serial port not available */
-    // if (!serial_available) {
-    //     return;
-    // }
+#ifdef ENABLE_LOGGING
+/* Skip if serial port not available */
+    if (!serial_available) {
+        return;
+    }
     
-    // /* COM1 port - wait for transmitter to be ready with timeout */
-    // int timeout = 10000;  /* Prevent infinite hang */
-    // while (((inb(0x3F8 + 5) & 0x20) == 0) && (timeout-- > 0));
+    /* COM1 port - wait for transmitter to be ready with timeout */
+    /* Use a shorter timeout to prevent long hangs, but try multiple times */
+    int timeout = 5000;  /* Reduced from 10000 to fail faster */
+    int attempts = 0;
+    while (((inb(0x3F8 + 5) & 0x20) == 0) && (timeout-- > 0)) {
+        attempts++;
+        /* If we've been waiting too long, try a different approach */
+        if (attempts > 1000 && (attempts % 1000 == 0)) {
+            /* Check if port is still valid - if reads return 0xFF, port is gone */
+            unsigned char test = inb(0x3F8 + 5);
+            if (test == 0xFF) {
+                serial_available = 0;
+                return;
+            }
+        }
+    }
     
-    // /* Only output if we didn't timeout */
-    // if (timeout > 0) {
-    //     outb(0x3F8, c);
+    /* Only output if we didn't timeout */
+    if (timeout > 0) {
+        outb(0x3F8, c);
         
-    //     /* Also handle newline */
-    //     if (c == '\n') {
-    //         timeout = 10000;
-    //         while (((inb(0x3F8 + 5) & 0x20) == 0) && (timeout-- > 0));
-    //         if (timeout > 0) {
-    //             outb(0x3F8, '\r');
-    //         }
-    //     }
-    // } else {
-    //     /* Timeout occurred - mark serial as unavailable */
-    //     serial_available = 0;
-    // }
-    (void)c;
+        /* Also handle newline */
+        if (c == '\n') {
+            timeout = 5000;  /* Reduced timeout */
+            attempts = 0;
+            while (((inb(0x3F8 + 5) & 0x20) == 0) && (timeout-- > 0)) {
+                attempts++;
+                if (attempts > 1000 && (attempts % 1000 == 0)) {
+                    unsigned char test = inb(0x3F8 + 5);
+                    if (test == 0xFF) {
+                        serial_available = 0;
+                        return;
+                    }
+                }
+            }
+            if (timeout > 0) {
+                outb(0x3F8, '\r');
+            } else {
+                /* Timeout on newline - mark as unavailable */
+                serial_available = 0;
+            }
+        }
+    } else {
+        /* Timeout occurred - mark serial as unavailable */
+        /* But don't return immediately - try to output anyway in case port is just slow */
+        /* This helps with debugging - we'd rather see garbled output than no output */
+        serial_available = 0;
+        /* Still try to output - might work */
+        outb(0x3F8, c);
+        if (c == '\n') {
+            outb(0x3F8, '\r');
+        }
+    }
+#endif
 }
 
 void console_puts_serial(const char *str) {
-    // while (*str) {
-    //     console_putchar_serial(*str++);
-    // }
-    (void)str;
+#ifdef ENABLE_LOGGING
+while (*str) {
+        console_putchar_serial(*str++);
+    }
+#endif
 }
-

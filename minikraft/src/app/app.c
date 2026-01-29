@@ -2571,10 +2571,17 @@ void app_main(void) {
     /* Test: Try to receive immediately to see if driver is working */
 #ifdef ENABLE_LOGGING
     console_puts_serial("[DEBUG] Testing network device receive function...\n");
+    console_puts_serial("[DEBUG] About to call uk_netdev_rx_one for test...\n");
 #endif
     {
         struct uk_netbuf *test_pkt = NULL;
+#ifdef ENABLE_LOGGING
+        console_puts_serial("[DEBUG] Calling uk_netdev_rx_one now...\n");
+#endif
         int test_ret = uk_netdev_rx_one(netdev, 0, &test_pkt);
+#ifdef ENABLE_LOGGING
+        console_puts_serial("[DEBUG] uk_netdev_rx_one returned, processing result...\n");
+#endif
         if (test_ret == 0 && test_pkt) {
 #ifdef ENABLE_LOGGING
             console_puts_serial("[DEBUG] WARNING: Received packet during initialization!\n");
@@ -2614,6 +2621,10 @@ void app_main(void) {
         }
     }
     
+#ifdef ENABLE_LOGGING
+    console_puts_serial("[DEBUG] Test receive completed, continuing initialization...\n");
+#endif
+    
     /* Send gratuitous ARP to announce our IP/MAC mapping to the network */
     /* This ensures the host knows our MAC address before sending packets */
     /* CRITICAL: Ensure RX buffers are available before sending packets */
@@ -2625,6 +2636,31 @@ void app_main(void) {
     /* No delay needed - buffers are allocated synchronously by the driver */
     for (int buf_check = 0; buf_check < 10; buf_check++) {
         struct uk_netbuf *dummy_pkt = NULL;
+#ifdef ENABLE_LOGGING
+        if (buf_check == 0 || buf_check == 9) {
+            console_puts_serial("[DEBUG] Buffer check iteration ");
+            char buf_num[16];
+            memset(buf_num, 0, sizeof(buf_num));
+            uint32_t n = buf_check;
+            int i = 0;
+            if (n == 0) {
+                buf_num[i++] = '0';
+            } else {
+                char tmp[16];
+                int j = 0;
+                while (n > 0) {
+                    tmp[j++] = '0' + (n % 10);
+                    n /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    buf_num[i++] = tmp[k];
+                }
+            }
+            buf_num[i] = '\0';
+            console_puts_serial(buf_num);
+            console_puts_serial("\n");
+        }
+#endif
         int dummy_ret = uk_netdev_rx_one(netdev, 0, &dummy_pkt);
         if (dummy_pkt) {
             /* Got a packet (unlikely during init), free it */
@@ -2797,15 +2833,28 @@ void app_main(void) {
     
     /* Main loop - receive and echo packets */
 #ifdef ENABLE_LOGGING
+    console_puts_serial("[LOOP] ========================================\n");
+    console_puts_serial("[LOOP] ABOUT TO ENTER MAIN WHILE(1) LOOP\n");
+    console_puts_serial("[LOOP] ========================================\n");
     console_puts_serial("[LOOP] Entering main while(1) loop...\n");
+    console_puts_serial("[LOOP] If you see this, the loop should start immediately\n");
 #endif
     while (1) {
+#ifdef ENABLE_LOGGING
+        /* Log immediately on first iteration to confirm loop started */
+        if (loop_iterations == 0) {
+            console_puts_serial("[LOOP] *** LOOP BODY ENTERED - FIRST TIME ***\n");
+        }
+#endif
         loop_iterations++;
         int packet_processed = 0;
         
         /* ALWAYS log first iteration to verify loop is running */
         if (loop_iterations == 1) {
 #ifdef ENABLE_LOGGING
+            console_puts_serial("[LOOP] ========================================\n");
+            console_puts_serial("[LOOP] MAIN LOOP STARTED - FIRST ITERATION\n");
+            console_puts_serial("[LOOP] ========================================\n");
             console_puts_serial("[LOOP] First iteration - loop is running!\n");
             console_puts_serial("[TEST] IMMEDIATELY attempting to send test packet on first iteration...\n");
 #endif
@@ -3195,6 +3244,33 @@ void app_main(void) {
         /* Ensure interrupts are disabled before polling (driver requirement) */
         uk_netdev_rxq_intr_disable(netdev, 0);
         
+#ifdef ENABLE_LOGGING
+        /* Log that we're about to poll - this helps catch hangs */
+        if (loop_iterations <= 5 || loop_iterations % 1000 == 0) {
+            console_puts_serial("[POLL] About to poll for packets (iter=");
+            char iter_buf[16];
+            memset(iter_buf, 0, sizeof(iter_buf));
+            uint32_t iter_n = loop_iterations;
+            int iter_i = 0;
+            if (iter_n == 0) {
+                iter_buf[iter_i++] = '0';
+            } else {
+                char tmp[16];
+                int j = 0;
+                while (iter_n > 0) {
+                    tmp[j++] = '0' + (iter_n % 10);
+                    iter_n /= 10;
+                }
+                for (int k = j - 1; k >= 0; k--) {
+                    iter_buf[iter_i++] = tmp[k];
+                }
+            }
+            iter_buf[iter_i] = '\0';
+            console_puts_serial(iter_buf);
+            console_puts_serial(")\n");
+        }
+#endif
+        
         /* Add a memory barrier to ensure we see updates from host/QEMU */
         /* Use a stronger barrier that ensures cache coherency */
         /* This is critical - QEMU writes to shared memory, and we need to see those writes */
@@ -3266,8 +3342,13 @@ void app_main(void) {
 #endif
             }
             
+            /* CRITICAL: Flush any pending serial output before calling rx_one */
+            /* This ensures we see logs even if rx_one hangs */
+            asm volatile("" ::: "memory");  /* Compiler barrier */
+            
             ret = uk_netdev_rx_one(netdev, 0, &pkt);
             
+            /* CRITICAL: Immediately log after rx_one returns to catch hangs */
             /* Debug: log what uk_netdev_rx_one returns - ALWAYS log to see what's happening */
             /* Log every call to see packet reception */
             if (1) {  /* Always log to debug */
