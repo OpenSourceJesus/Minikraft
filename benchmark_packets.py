@@ -9,6 +9,8 @@ Usage:
 Options:
     --packets N     Number of packets to send per test (default: 50)
     --runs N        Number of test runs per configuration (default: 3)
+    --system-qemu   Use system QEMU instead of qemu-10.2.0 (default)
+    --no-system-qemu  Use qemu-10.2.0 build instead of system QEMU
     --host HOST     Target host IP (default: 192.168.100.2 for TAP)
     --port PORT     Target port (default: 8080)
     --delay SEC     Delay between packets in seconds (default: 0.01)
@@ -128,7 +130,7 @@ def wait_for_qemu(max_wait=10):
     print("  Waiting for QEMU to start...")
     time.sleep(max_wait)
 
-def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port, delay, timeout, minikraft_path=None, enable_logging=False):
+def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port, delay, timeout, minikraft_path=None, enable_logging=False, system_qemu=False):
     """Run benchmark for a specific configuration."""
     print(f"\n{'='*70}")
     print(f"Benchmarking: {config_name}")
@@ -142,6 +144,8 @@ def run_benchmark(config_name, use_minikraft, num_packets, num_runs, host, port,
         # Build command
         # Note: mklinux.py automatically adds host and port, so we only pass options
         cmd = ['sudo', 'python3', 'mklinux.py', '--run', '--tap', '--nographic', '--echo']
+        if system_qemu:
+            cmd.append('--system-qemu')
         if use_minikraft:
             cmd.append('--minikraft')
             if minikraft_path:
@@ -443,6 +447,10 @@ def main():
                        help='Path to custom minikraft executable (skips build)')
     parser.add_argument('--enable-logging', '--log', action='store_true',
                        help='Enable logging in minikraft (adds -DENABLE_LOGGING compiler flag)')
+    parser.add_argument('--system-qemu', action='store_true', default=True,
+                       help='Use system QEMU instead of qemu-10.2.0 (default: True)')
+    parser.add_argument('--no-system-qemu', dest='system_qemu', action='store_false',
+                       help='Use qemu-10.2.0 build instead of system QEMU')
     
     args = parser.parse_args()
     
@@ -471,6 +479,7 @@ def main():
     print(f"Delay between packets: {args.delay}s")
     print(f"Timeout: {args.timeout}s")
     print(f"Output file: {args.output}")
+    print(f"QEMU: {'system' if args.system_qemu else 'qemu-10.2.0'}")
     print("="*70)
     
     # Run benchmark for Minikraft
@@ -484,7 +493,8 @@ def main():
         delay=args.delay,
         timeout=args.timeout,
         minikraft_path=args.minikraft_path,
-        enable_logging=args.enable_logging
+        enable_logging=args.enable_logging,
+        system_qemu=args.system_qemu
     )
     
     # Run benchmark for Regular Linux
@@ -496,7 +506,8 @@ def main():
         host=args.host,
         port=args.port,
         delay=args.delay,
-        timeout=args.timeout
+        timeout=args.timeout,
+        system_qemu=args.system_qemu
     )
     
     # Calculate statistics
