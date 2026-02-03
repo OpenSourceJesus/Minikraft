@@ -1,0 +1,7 @@
+# System dependency (install via package manager, not pip): QEMU (qemu-system-x86_64).
+# Ubuntu/Debian: sudo apt-get install qemu-system-x86
+
+# Optional: required for benchmark_packets.py to generate plots.
+# Core scripts (mklinux.py, minikraft/build.py) use only the standard library.
+matplotlib>=3.5.0
+numpy>=1.20.0
