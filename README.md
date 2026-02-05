@@ -10,26 +10,32 @@ Recent benchmarks show MiniKraft outperforming regular Linux:
 - **5.2% higher throughput**: 96.8 packets/sec vs 92.0 packets/sec (Linux)
 - **Lower tail latency**: More consistent performance with reduced standard deviation
 
-See `benchmark_packets.py` in the parent directory for benchmarking tools.
+Run `sudo python3 benchmark_packets.py` to run the echo server test and collect benchmarks. Optional dependencies (matplotlib, numpy) are in `requirements.txt` for generating plots.
 
 ## Features
 
-- **Minimal unikernel** - Boots directly without an OS
+- **Minimal unikernel** - Boots directly without an OS (Multiboot / PVH)
 - **Python build system** - No Makefiles, pure Python
 - **Auto-run in QEMU** - Automatically launches after build
-- **Simple architecture** - Easy to understand and modify
-- **High-performance networking** - Optimized UDP/TCP stack with low latency
-- **Threading support** - Multi-threaded applications supported
+- **Virtio-net networking** - UDP/TCP stack with low latency
+- **Threading support** - Multi-threaded applications
+- **VGA graphics** - Text mode and mode 13h (e.g. Pong demo)
+- **Input** - Keyboard and mouse drivers, IDT and interrupt handling
 
 ## Structure
 
 ```
-minikraft/
+Minikraft/
 ├── src/
-│   ├── boot/          # Bootloader code
-│   ├── kernel/         # Kernel code (console, memory, etc.)
-│   └── app/            # Application code
+│   ├── boot/           # Bootloader (boot.S, pvh.S)
+│   ├── kernel/         # Kernel (console, memory, idt, vga, keyboard, mouse, thread)
+│   ├── app/            # Application (app.c, pong.c)
+│   ├── drivers/        # Virtio-net driver
+│   ├── lib/            # Networking, virtio, PCI, socket driver, etc.
+│   └── include/        # Headers (uk/, virtio/, sys/)
 ├── build.py            # Python build system
+├── mklinux.py          # Linux image helper
+├── benchmark_packets.py # Networking benchmarks
 └── README.md
 ```
 
@@ -40,21 +46,27 @@ minikraft/
 - Python 3
 
 Install on Ubuntu/Debian:
+
 ```bash
 sudo apt-get install gcc qemu-system-x86 python3
 ```
 
+Optional (for benchmark plots): `pip install -r requirements.txt`
+
 ## Quick Start
 
 ```bash
-cd minikraft
+cd Minikraft
 python3 build.py
 ```
 
 This will:
+
 1. Clean the build directory
 2. Build the unikernel
 3. Automatically run it in QEMU
+
+See [QUICKSTART.md](QUICKSTART.md) for a minimal walkthrough.
 
 ## Commands
 
@@ -73,6 +85,21 @@ python3 build.py all
 
 # Print QEMU command without running
 python3 build.py run --no-auto-run
+
+# Network: user-mode (default) or TAP (requires root)
+python3 build.py run --network user
+python3 build.py run --network tap
+
+# Bare metal build (no virtio/networking, e.g. for USB boot)
+python3 build.py build --bare-metal
+
+# Display: nographic (terminal) or VNC
+python3 build.py run --nographic
+python3 build.py run --vnc   # then vncviewer localhost:5900
+
+# Enable logging / custom QEMU
+python3 build.py run --enable-logging
+python3 build.py run --qemu-path /path/to/qemu-system-x86_64
 ```
 
 ## Exiting QEMU
@@ -87,23 +114,32 @@ Edit `src/app/app.c` to add your application logic. The `app_main()` function is
 
 ### Adding Kernel Features
 
-Add new source files in `src/kernel/` and they will be automatically compiled.
+Add new source files in `src/kernel/` (or `src/lib/` for libraries) and they will be automatically compiled.
 
 ### Build Configuration
 
-Edit `build.py` to modify:
-- Compiler flags
-- Linker script
-- QEMU arguments
-- Memory settings
+Edit `build.py` to modify compiler flags, linker script, QEMU arguments, and memory settings.
 
 ## How It Works
 
-1. **Bootloader** (`boot.S`) - Sets up protected mode and jumps to kernel
-2. **Kernel** (`kernel.c`) - Initializes console, memory, and calls application
-3. **Application** (`app.c`) - Your code runs here
-4. **Build System** (`build.py`) - Compiles everything and creates bootable image
-5. **QEMU** - Runs the unikernel in a virtual machine
+1. **Bootloader** (`boot.S`, `pvh.S`) - Multiboot/PVH entry, protected mode, jump to kernel
+2. **Kernel** (`kernel.c`) - IDT, PIC, console, memory, VGA, keyboard, mouse, threading; then calls application
+3. **Application** (`app.c`) - Your code runs here (or use Pong / echo server)
+4. **Drivers & lib** - Virtio-net, PCI, socket layer, netdev, virtqueues
+5. **Build system** (`build.py`) - Discovers sources, compiles, links, creates bootable image
+6. **QEMU** - Runs the unikernel in a virtual machine
+
+More detail: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Documentation
+
+- [QUICKSTART.md](QUICKSTART.md) - Minimal build and run
+- [ARCHITECTURE.md](ARCHITECTURE.md) - Components and build process
+- [PONG_GAME.md](PONG_GAME.md) - VGA Pong demo
+- [THREADING_README.md](THREADING_README.md) - Threading support
+- [CONTRIBUTING.md](CONTRIBUTING.md) - How to contribute
+- [IP_STACK_README.md](IP_STACK_README.md), [NETWORKING_VERIFIED.md](NETWORKING_VERIFIED.md) - Networking
+- [BOOTABLE_USB.md](BOOTABLE_USB.md) - Booting on real hardware
 
 ## Differences from Unikraft
 
@@ -115,20 +151,28 @@ Edit `build.py` to modify:
 ## Troubleshooting
 
 **"No suitable GCC toolchain found"**
+
 - Install gcc: `sudo apt-get install gcc`
-- Or install cross-compiler: `sudo apt-get install gcc-x86-64-elf`
+- Or cross-compiler: `sudo apt-get install gcc-x86-64-elf`
 
 **QEMU not found**
+
 - Install: `sudo apt-get install qemu-system-x86`
 
 **Build fails**
+
 - Check that all source files are present
-- Verify GCC is working: `gcc --version`
+- Verify GCC: `gcc --version`
 
 **Kernel doesn't boot**
+
 - Check QEMU output for errors
-- Verify linker script is correct
-- Try with `-no-auto-run` to see QEMU command
+- Verify linker script
+- Try `python3 build.py run --no-auto-run` to see the QEMU command
+
+**Display or input issues**
+
+- See [QEMU_DISPLAY_FIX.md](QEMU_DISPLAY_FIX.md), [QEMU_INPUT_FIX.md](QEMU_INPUT_FIX.md)
 
 ## Testing the Echo Server
 
@@ -136,37 +180,24 @@ The echo server receives Ethernet frames and echoes them back by swapping MAC ad
 
 ### With User-Mode Networking (Default)
 
-User-mode networking doesn't create a visible interface, so direct testing from the host is limited. The echo server will:
-- Print device information (MAC address, MTU)
-- Wait for incoming packets
-- Echo any received packets and print: `Echoed packet #N (X bytes)`
+- Prints device info (MAC, MTU), waits for packets, echoes them and prints e.g. `Echoed packet #N (X bytes)`.
+- Run with: `python3 build.py run`
 
-To verify it's working:
-1. Watch the console output - you'll see echo messages when packets arrive
-2. The server is running if you see "Echo Server Running" message
+To verify:
 
-### Testing Methods
+1. Watch the console for "Echo Server Running" and "Echoed packet #N" messages.
+2. Optional: `sudo arping -c 5 10.0.2.15` (guest is often 10.0.2.15 with user-mode).
 
-**Method 1: Watch Console Output**
-- Simply observe the MiniKraft console
-- If packets arrive, you'll see "Echoed packet #N" messages
+### TAP Networking (easier host-side testing)
 
-**Method 2: Use arping (requires guest IP)**
 ```bash
-# QEMU user-mode networking typically assigns 10.0.2.15 to guest
-sudo arping -c 5 10.0.2.15
-```
-
-**Method 3: Use TAP Networking (for easier testing)**
-```bash
-# Create TAP interface
 sudo ip tuntap add mode tap name tap0
 sudo ip addr add 192.168.100.1/24 dev tap0
 sudo ip link set tap0 up
-
-# Then you can test from host using the tap0 interface
-# (Note: TAP networking requires modifying build.py)
+python3 build.py run --network tap
 ```
+
+See [TEST_UDP_TAP.md](TEST_UDP_TAP.md), [TEST_UDP_EXTERNAL.md](TEST_UDP_EXTERNAL.md) for more.
 
 ## License
 
@@ -176,26 +207,26 @@ This project is licensed under the BSD 3-Clause License - see the [LICENSE](LICE
 
 This repository contains the **open-source foundation** of MiniKraft:
 
-- ✅ Core unikernel (boot, kernel, memory management)
-- ✅ Standard UDP/TCP networking stack
-- ✅ Build system and tooling
-- ✅ Basic threading support
-- ✅ Documentation
+- Core unikernel (boot, kernel, memory, IDT, VGA, input)
+- Virtio-net and UDP/TCP networking stack
+- Build system and tooling
+- Threading support
+- Documentation
 
 **Proprietary components** (not included in this repository):
+
 - Metamorphic Compiler (Python-to-ASM toolchain)
 - Micro-Slicing Algorithm
 - PSADBW-Blockchain reliability layer
 - Advanced SIMD optimizations
 - Left-Right Threading optimizations
 
-These proprietary components are available through MiniKraft's commercial licensing. The open-source foundation provides a solid base for development and demonstrates the core performance characteristics.
+These are available through MiniKraft's commercial licensing. The open-source foundation provides a solid base and demonstrates core performance characteristics.
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request. For major changes, please open an issue first to discuss what you would like to change.
+Contributions are welcome. Please see [CONTRIBUTING.md](CONTRIBUTING.md). For major changes, open an issue first to discuss.
 
 ## Acknowledgments
 
 MiniKraft is inspired by [Unikraft](https://unikraft.org/) and aims to provide a simpler, more performant alternative for specific use cases.
-
