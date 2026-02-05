@@ -1284,7 +1284,7 @@ if use_minikraft:
 	# Always clean before building to ensure consistent builds and avoid stale object files
 	# This prevents intermittent warnings and ensures the kernel is always fresh
 	clean_cmd = 'python3 build.py clean'
-	clean_result = subprocess.run(clean_cmd.split(), cwd = 'minikraft', capture_output=True, text=True)
+	clean_result = subprocess.run(clean_cmd.split(), cwd = '.', capture_output=True, text=True)
 	if clean_result.returncode != 0:
 		print(f"WARNING: Clean command returned non-zero exit code: {clean_result.returncode}", file=sys.stderr)
 		if clean_result.stderr:
@@ -1298,7 +1298,7 @@ if use_minikraft:
 	if use_logging:
 		cmd += ' --enable-logging'
 	# Use check=False and manually check for real errors (not warnings)
-	result = subprocess.run(cmd.split(), cwd = 'minikraft', capture_output=True, text=True)
+	result = subprocess.run(cmd.split(), cwd = '.', capture_output=True, text=True)
 	
 	# Always print output so user can see what happened
 	if result.stderr:
@@ -1340,7 +1340,7 @@ if use_minikraft:
 			# (build.py should handle this, but just in case)
 			pass
 	# else: returncode == 0, which is success - continue normally
-	kernel = os.path.abspath('minikraft/build/minikraft.img')
+	kernel = os.path.abspath('build/minikraft.img')
 	
 	# Verify kernel image exists and is valid before proceeding
 	if not os.path.exists(kernel):

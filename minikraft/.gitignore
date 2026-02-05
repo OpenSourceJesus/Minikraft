@@ -1,7 +1,0 @@
-build/
-*.o
-*.bin
-*.img
-*.elf
-
-

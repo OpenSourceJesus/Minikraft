@@ -52,8 +52,8 @@ class MiniKraftBuilder:
             else:
                 raise RuntimeError(f"Specified QEMU path does not exist: {qemu_path}")
         
-        # Try custom QEMU in ../qemu/build/qemu-system-x86_64 (relative to minikraft/)
-        project_root = Path(__file__).parent.parent
+        # Try custom QEMU in qemu/build/qemu-system-x86_64 (relative to project root)
+        project_root = Path(__file__).parent
         custom_qemu = project_root / "qemu" / "build" / "qemu-system-x86_64"
         if custom_qemu.exists():
             print(f"Found custom QEMU at: {custom_qemu}")
